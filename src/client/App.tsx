@@ -28,14 +28,20 @@ import {
 } from 'lucide-react';
 import {
   childName,
+  childSize,
   countComponents,
+  countGalleryItems,
   createChild,
   createInitialDesign,
   draftDesignSchema,
+  duplicateChild,
+  embedIssues,
   getLocalizedSchemas,
   issuesFrom,
   localizedParseOptions,
   MAX_BODY_BYTES,
+  MAX_COMPONENTS,
+  MAX_GALLERY_ITEMS,
   normalizeMediaUrl,
   type Child,
   type Container,
@@ -43,7 +49,12 @@ import {
   type Issue,
 } from '../shared/design';
 import { useI18n } from '../shared/I18nContext';
-import { renderComponentEmbed } from '../shared/embed';
+import {
+  embedByteLength,
+  MAX_EMBED_BYTES,
+  renderComponentEmbed,
+  serializeComponentEmbed,
+} from '../shared/embed';
 import { addLocaleParam, t as translate, type Locale } from '../shared/i18n';
 import { Preview } from '../shared/Preview';
 import { Check, ComponentFields, Field } from './Fields';
@@ -83,6 +94,11 @@ function readDraft(locale: Locale) {
       if (typeof saved.design.image === 'string') design.image = saved.design.image;
     }
     const raw = typeof saved?.raw === 'string' ? saved.raw : serialize(design);
+    // A draft from an older editor may contain now-valid JSON (e.g. button IDs).
+    if (saved?.mode === 'json' || !parsed.success) {
+      const { component } = parseJson(raw, locale);
+      if (component) design.component = component;
+    }
     return {
       design,
       raw,
@@ -100,11 +116,11 @@ function readDraft(locale: Locale) {
   }
 }
 function parseJson(raw: string, locale: Locale): { component?: Container; issues: Issue[] } {
-  const { payloadSchema } = getLocalizedSchemas(locale);
+  const { editablePayloadSchema } = getLocalizedSchemas(locale);
   try {
-    const result = payloadSchema.safeParse(JSON.parse(raw), localizedParseOptions(locale));
+    const result = editablePayloadSchema.safeParse(JSON.parse(raw), localizedParseOptions(locale));
     return result.success
-      ? { component: result.data.component, issues: [] }
+      ? { component: result.data.component, issues: embedIssues(result.data.component, locale) }
       : { issues: issuesFrom(result.error) };
   } catch {
     return { issues: [{ path: 'JSON', message: translate(locale, 'json.invalid') }] };
@@ -127,7 +143,7 @@ export function App({
   onLocaleChange: (locale: Locale) => void;
 }) {
   const { t } = useI18n();
-  const { designSchema, payloadSchema } = getLocalizedSchemas(locale);
+  const { designSchema, storedDesignSchema } = getLocalizedSchemas(locale);
   const [draft] = useState(() => readDraft(locale));
   const [design, setDesign] = useState<Design>(draft.design);
   const [raw, setRaw] = useState(draft.raw);
@@ -155,7 +171,7 @@ export function App({
   const parsed = designSchema.safeParse(design, localizedParseOptions(locale));
   const { component: exportComponent, issues: rawIssues } = parseJson(raw, locale);
   const embedScript =
-    !loading && !loadFailed && !deleted && exportComponent
+    !loading && !loadFailed && !deleted && !rawIssues.length && exportComponent
       ? renderComponentEmbed(exportComponent)
       : '';
   const validation = [...(parsed.success ? [] : issuesFrom(parsed.error)), ...rawIssues].filter(
@@ -166,6 +182,8 @@ export function App({
   if (bodyBytes > MAX_BODY_BYTES)
     validation.push({ path: 'design', message: t('validation.bodyTooLarge') });
   const componentCount = countComponents(design.component);
+  const galleryCount = countGalleryItems(design.component);
+  const embedBytes = exportComponent ? embedByteLength(exportComponent) : null;
   const disabled =
     loading ||
     loadFailed ||
@@ -181,7 +199,7 @@ export function App({
       .then(async (response) => {
         const data = (await response.json()) as { error?: string; design?: unknown };
         if (!response.ok) throw new Error(data.error || t('error.loadLink'));
-        const loaded = designSchema.safeParse(data.design, localizedParseOptions(locale));
+        const loaded = storedDesignSchema.safeParse(data.design, localizedParseOptions(locale));
         if (!loaded.success) throw new Error(t('error.loadLink'));
         const value = loaded.data;
         if (!ignore) {
@@ -240,16 +258,9 @@ export function App({
   function updateRaw(value: string) {
     setRaw(value);
     dirtyRef.current = true;
-    try {
-      const parsedPayload = payloadSchema.safeParse(
-        JSON.parse(value),
-        localizedParseOptions(locale),
-      );
-      if (parsedPayload.success)
-        setDesign((previous) => ({ ...previous, component: parsedPayload.data.component }));
-    } catch {
-      /* Keep the last renderable design while JSON is incomplete. */
-    }
+    // Keep structurally valid JSON editable even when it needs shortening.
+    const { component } = parseJson(value, locale);
+    if (component) setDesign((previous) => ({ ...previous, component }));
   }
   function updateChild(index: number, child: Child) {
     update({
@@ -399,7 +410,7 @@ export function App({
         </label>
         <a
           className="docs-link"
-          href="https://github.com/discord/discord-api-docs/blob/anthony%2Fembed-unfurl-components/developers%2Flink-previews%2Fcomponent-embeds.mdx"
+          href="https://docs.discord.com/developers/link-previews/component-embeds"
           target="_blank"
           rel="noreferrer"
         >
@@ -541,6 +552,23 @@ export function App({
                     </Field>
                   </div>
                 </details>
+                <div className="embed-usage">
+                  <span>
+                    {t('editor.componentCount', { count: componentCount, max: MAX_COMPONENTS })}
+                  </span>
+                  {galleryCount > 0 && (
+                    <span className={galleryCount > MAX_GALLERY_ITEMS ? 'over-limit' : undefined}>
+                      {t('editor.galleryCount', { count: galleryCount, max: MAX_GALLERY_ITEMS })}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      embedBytes !== null && embedBytes > MAX_EMBED_BYTES ? 'over-limit' : undefined
+                    }
+                  >
+                    {t('editor.embedBytes', { bytes: embedBytes ?? '—', max: MAX_EMBED_BYTES })}
+                  </span>
+                </div>
                 {mode === 'visual' ? (
                   <>
                     <div className="container-settings">
@@ -596,7 +624,6 @@ export function App({
                         <span className="step-number">02</span>
                         {t('editor.compose')}
                       </div>
-                      <span>{t('editor.componentCount', { count: componentCount })}</span>
                     </div>
                     <div className="component-list">
                       {design.component.components.map((child, index) => {
@@ -705,10 +732,14 @@ export function App({
                                   className="icon-button"
                                   aria-label={t('component.copyLabel', { index: index + 1 })}
                                   title={t('component.copy')}
-                                  disabled={componentCount >= 40}
+                                  disabled={
+                                    componentCount + childSize(child) > MAX_COMPONENTS ||
+                                    (child.type === 12 &&
+                                      galleryCount + child.items.length > MAX_GALLERY_ITEMS)
+                                  }
                                   onClick={() => {
                                     const list = [...design.component.components];
-                                    list.splice(index + 1, 0, structuredClone(child));
+                                    list.splice(index + 1, 0, duplicateChild(child));
                                     update({
                                       ...design,
                                       component: { ...design.component, components: list },
@@ -743,6 +774,8 @@ export function App({
                               <div className="component-fields">
                                 <ComponentFields
                                   component={child}
+                                  componentCount={componentCount}
+                                  galleryCount={galleryCount}
                                   onChange={(value) => updateChild(index, value)}
                                 />
                               </div>
@@ -762,7 +795,11 @@ export function App({
                           return (
                             <button
                               key={type}
-                              disabled={componentCount >= 40}
+                              disabled={
+                                componentCount + childSize(createChild(type, locale)) >
+                                  MAX_COMPONENTS ||
+                                (type === 12 && galleryCount >= MAX_GALLERY_ITEMS)
+                              }
                               onClick={() => add(type)}
                             >
                               <Icon size={17} />
@@ -784,13 +821,14 @@ export function App({
                         </button>
                         <button
                           className="text-action"
-                          disabled={rawIssues.length > 0}
-                          onClick={() =>
-                            download(
-                              JSON.stringify(payloadSchema.parse(JSON.parse(raw)), null, 2),
-                              'component-embed.json',
-                            )
-                          }
+                          disabled={!embedScript}
+                          onClick={() => {
+                            if (exportComponent)
+                              download(
+                                serializeComponentEmbed(exportComponent),
+                                'component-embed.json',
+                              );
+                          }}
                         >
                           <Download size={13} />
                           {t('json.export')}
@@ -1029,7 +1067,12 @@ export function App({
               <Download size={16} />
               {t('dialog.savePrivate')}
             </button>
-            <p className="dialog-footnote">{t('dialog.cacheNote')}</p>
+            <p className="dialog-footnote">
+              {t('dialog.cacheNote')}{' '}
+              <a href="https://discord.com/developers/embeds" target="_blank" rel="noreferrer">
+                Discord Embed Debugger <ExternalLink size={11} />
+              </a>
+            </p>
           </>
         )}
       </dialog>

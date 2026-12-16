@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { embedByteLength, MAX_EMBED_BYTES } from './embed';
 import { DEFAULT_LOCALE, t, type Locale } from './i18n';
 
 export const CDN_PREFIX = 'https://dccdngen.avianjay.sbs/';
 export const MAX_BODY_BYTES = 64 * 1024;
-export const DOC_REVISION = '20b7c0d2a7c30fd455d3e8f6e58c8ab42eeb2849';
+export const MAX_GALLERY_ITEMS = 10;
+export const MAX_COMPONENTS = 40;
 
 export function normalizeMediaUrl(value: string): string {
   const trimmed = value.trim();
@@ -36,178 +38,34 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
-const httpUrl = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1, t(DEFAULT_LOCALE, 'validation.urlRequired'))
-    .max(max, t(DEFAULT_LOCALE, 'validation.urlTooLong', { max }))
-    .refine(isHttpUrl, t(DEFAULT_LOCALE, 'validation.urlInvalid'));
-const mediaUrl = httpUrl(2048).transform(normalizeMediaUrl).pipe(httpUrl(2048));
-const id = z.number().int().min(0).max(2147483647).optional();
 const description = z.string().max(1024).nullable().optional();
-const media = z.strictObject({ url: mediaUrl });
-export const textSchema = z.strictObject({
-  type: z.literal(10),
-  id,
-  content: z
-    .string()
-    .min(1, t(DEFAULT_LOCALE, 'validation.textRequired'))
-    .max(4000, t(DEFAULT_LOCALE, 'validation.textTooLong')),
-});
-export const buttonSchema = z
-  .strictObject({
-    type: z.literal(2),
-    style: z.literal(5),
-    url: httpUrl(512),
-    label: z.string().min(1).max(80).optional(),
-    emoji: z
-      .strictObject({
-        name: z.string().min(1).max(100).optional(),
-        id: z
-          .string()
-          .regex(/^\d{1,20}$/)
-          .nullable()
-          .optional(),
-        animated: z.boolean().optional(),
-      })
-      .refine((e) => !!e.name || !!e.id, t(DEFAULT_LOCALE, 'validation.emojiRequired'))
-      .optional(),
-    disabled: z.boolean().optional(),
-  })
-  .refine((b) => !!b.label || !!b.emoji, t(DEFAULT_LOCALE, 'validation.buttonRequired'));
-export const thumbnailSchema = z.strictObject({
-  type: z.literal(11),
-  id,
-  media,
-  description,
-  spoiler: z.boolean().optional(),
-});
-export const sectionSchema = z.strictObject({
-  type: z.literal(9),
-  id,
-  components: z.array(textSchema).min(1).max(3),
-  accessory: z.union([buttonSchema, thumbnailSchema]),
-});
-export const rowSchema = z.strictObject({
-  type: z.literal(1),
-  id,
-  components: z.array(buttonSchema).min(1).max(5),
-});
-export const gallerySchema = z.strictObject({
-  type: z.literal(12),
-  id,
-  items: z
-    .array(z.strictObject({ media, description, spoiler: z.boolean().optional() }))
-    .min(1)
-    .max(10),
-});
-export const separatorSchema = z.strictObject({
-  type: z.literal(14),
-  id,
-  divider: z.boolean().optional(),
-  spacing: z.union([z.literal(1), z.literal(2)]).optional(),
-});
-export const childSchema = z.union([
-  textSchema,
-  sectionSchema,
-  rowSchema,
-  gallerySchema,
-  separatorSchema,
-]);
-export const containerSchema = z.strictObject({
-  type: z.literal(17),
-  id,
-  accent_color: z.number().int().min(0).max(0xffffff).nullable().optional(),
-  spoiler: z.boolean().optional(),
-  components: z
-    .array(childSchema)
-    .min(1, t(DEFAULT_LOCALE, 'validation.componentRequired'))
-    .max(39),
-});
 
-export type Text = z.infer<typeof textSchema>;
-export type Button = z.infer<typeof buttonSchema>;
-export type Thumbnail = z.infer<typeof thumbnailSchema>;
-export type Section = z.infer<typeof sectionSchema>;
-export type Gallery = z.infer<typeof gallerySchema>;
-export type Row = z.infer<typeof rowSchema>;
-export type Child = z.infer<typeof childSchema>;
-export type Container = z.infer<typeof containerSchema>;
-
-export function countComponents(container: Container): number {
-  return (
-    1 +
-    container.components.reduce(
-      (count, child) =>
-        count +
-        1 +
-        (child.type === 9
-          ? child.components.length + 1
-          : child.type === 1
-            ? child.components.length
-            : 0),
-      0,
-    )
-  );
-}
-
-export const payloadSchema = z
-  .strictObject({ component: containerSchema })
-  .superRefine(({ component }, ctx) => {
-    if (countComponents(component) > 40)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['component'],
-        message: t(DEFAULT_LOCALE, 'validation.componentLimit'),
-      });
-  });
-export const designSchema = z
-  .strictObject({
-    schemaVersion: z.literal(1),
-    component: containerSchema,
-    title: z.string().trim().min(1, t(DEFAULT_LOCALE, 'validation.titleRequired')).max(200),
-    description: z.string().max(500),
-    image: z.union([z.literal(''), mediaUrl]).optional(),
-  })
-  .superRefine(({ component }, ctx) => {
-    if (countComponents(component) > 40)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['component'],
-        message: t(DEFAULT_LOCALE, 'validation.componentLimit'),
-      });
-  });
-
-function buildLocalizedSchemas(locale: Locale) {
-  const tr = (key: Parameters<typeof t>[1], values?: Record<string, string | number>) =>
-    t(locale, key, values);
-  const localizedHttpUrl = (max: number) =>
+// The editor and Worker share one set of field rules in every locale.
+function buildComponentSchemas(locale: Locale) {
+  const httpUrl = (max: number) =>
     z
       .string()
       .trim()
-      .min(1, tr('validation.urlRequired'))
-      .max(max, tr('validation.urlTooLong', { max }))
-      .refine(isHttpUrl, tr('validation.urlInvalid'));
-  const localizedMediaUrl = localizedHttpUrl(2048)
-    .transform(normalizeMediaUrl)
-    .pipe(localizedHttpUrl(2048));
-  const localizedId = z.number().int().min(0).max(2147483647).optional();
-  const localizedDescription = z.string().max(1024).nullable().optional();
-  const localizedMedia = z.strictObject({ url: localizedMediaUrl });
-  const localizedText = z.strictObject({
+      .min(1, t(locale, 'validation.urlRequired'))
+      .max(max, t(locale, 'validation.urlTooLong', { max }))
+      .refine(isHttpUrl, t(locale, 'validation.urlInvalid'));
+  const mediaUrl = httpUrl(2048).transform(normalizeMediaUrl).pipe(httpUrl(2048));
+  const id = z.number().int().min(0).max(2147483647).optional();
+  const media = z.strictObject({ url: mediaUrl });
+  const textSchema = z.strictObject({
     type: z.literal(10),
-    id: localizedId,
+    id,
     content: z
       .string()
-      .min(1, tr('validation.textRequired'))
-      .max(4000, tr('validation.textTooLong')),
+      .min(1, t(locale, 'validation.textRequired'))
+      .max(4000, t(locale, 'validation.textTooLong')),
   });
-  const localizedButton = z
+  const buttonSchema = z
     .strictObject({
       type: z.literal(2),
+      id,
       style: z.literal(5),
-      url: localizedHttpUrl(512),
+      url: httpUrl(512),
       label: z.string().min(1).max(80).optional(),
       emoji: z
         .strictObject({
@@ -219,90 +77,174 @@ function buildLocalizedSchemas(locale: Locale) {
             .optional(),
           animated: z.boolean().optional(),
         })
-        .refine((emoji) => !!emoji.name || !!emoji.id, tr('validation.emojiRequired'))
+        .refine((e) => !!e.name || !!e.id, t(locale, 'validation.emojiRequired'))
         .optional(),
       disabled: z.boolean().optional(),
     })
-    .refine((button) => !!button.label || !!button.emoji, tr('validation.buttonRequired'));
-  const localizedThumbnail = z.strictObject({
+    .refine((b) => !!b.label || !!b.emoji, t(locale, 'validation.buttonRequired'));
+  const thumbnailSchema = z.strictObject({
     type: z.literal(11),
-    id: localizedId,
-    media: localizedMedia,
-    description: localizedDescription,
+    id,
+    media,
+    description,
     spoiler: z.boolean().optional(),
   });
-  const localizedSection = z.strictObject({
+  const sectionSchema = z.strictObject({
     type: z.literal(9),
-    id: localizedId,
-    components: z.array(localizedText).min(1).max(3),
-    accessory: z.union([localizedButton, localizedThumbnail]),
+    id,
+    components: z.array(textSchema).min(1).max(3),
+    accessory: z.union([buttonSchema, thumbnailSchema]),
   });
-  const localizedRow = z.strictObject({
+  const rowSchema = z.strictObject({
     type: z.literal(1),
-    id: localizedId,
-    components: z.array(localizedButton).min(1).max(5),
+    id,
+    components: z.array(buttonSchema).min(1).max(5),
   });
-  const localizedGallery = z.strictObject({
+  const gallerySchema = z.strictObject({
     type: z.literal(12),
-    id: localizedId,
+    id,
     items: z
-      .array(
-        z.strictObject({
-          media: localizedMedia,
-          description: localizedDescription,
-          spoiler: z.boolean().optional(),
-        }),
-      )
+      .array(z.strictObject({ media, description, spoiler: z.boolean().optional() }))
       .min(1)
-      .max(10),
+      .max(MAX_GALLERY_ITEMS),
   });
-  const localizedSeparator = z.strictObject({
+  const separatorSchema = z.strictObject({
     type: z.literal(14),
-    id: localizedId,
+    id,
     divider: z.boolean().optional(),
     spacing: z.union([z.literal(1), z.literal(2)]).optional(),
   });
-  const localizedChild = z.union([
-    localizedText,
-    localizedSection,
-    localizedRow,
-    localizedGallery,
-    localizedSeparator,
+  const childSchema = z.union([
+    textSchema,
+    sectionSchema,
+    rowSchema,
+    gallerySchema,
+    separatorSchema,
   ]);
-  const localizedContainer = z.strictObject({
+  const containerSchema = z.strictObject({
     type: z.literal(17),
-    id: localizedId,
+    id,
     accent_color: z.number().int().min(0).max(0xffffff).nullable().optional(),
     spoiler: z.boolean().optional(),
-    components: z.array(localizedChild).min(1, tr('validation.componentRequired')).max(39),
+    components: z
+      .array(childSchema)
+      .min(1, t(locale, 'validation.componentRequired'))
+      .max(MAX_COMPONENTS - 1),
   });
-  const localizedPayload = z
-    .strictObject({ component: localizedContainer })
-    .superRefine(({ component }, ctx) => {
-      if (countComponents(component) > 40)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['component'],
-          message: tr('validation.componentLimit'),
-        });
-    });
-  const localizedDesign = z
-    .strictObject({
-      schemaVersion: z.literal(1),
-      component: localizedContainer,
-      title: z.string().trim().min(1, tr('validation.titleRequired')).max(200),
-      description: z.string().max(500),
-      image: z.union([z.literal(''), localizedMediaUrl]).optional(),
-    })
-    .superRefine(({ component }, ctx) => {
-      if (countComponents(component) > 40)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['component'],
-          message: tr('validation.componentLimit'),
-        });
-    });
-  return { payloadSchema: localizedPayload, designSchema: localizedDesign };
+
+  const storedDesignSchema = z.strictObject({
+    schemaVersion: z.literal(1),
+    component: containerSchema,
+    title: z.string().trim().min(1, t(locale, 'validation.titleRequired')).max(200),
+    description: z.string().max(500),
+    image: z.union([z.literal(''), mediaUrl]).optional(),
+  });
+  return {
+    storedDesignSchema,
+    textSchema,
+    buttonSchema,
+    thumbnailSchema,
+    sectionSchema,
+    rowSchema,
+    gallerySchema,
+    separatorSchema,
+    childSchema,
+    containerSchema,
+  };
+}
+
+const defaults = buildComponentSchemas(DEFAULT_LOCALE);
+export const {
+  textSchema,
+  buttonSchema,
+  thumbnailSchema,
+  sectionSchema,
+  rowSchema,
+  gallerySchema,
+  separatorSchema,
+  childSchema,
+  containerSchema,
+} = defaults;
+
+export type Text = z.infer<typeof textSchema>;
+export type Button = z.infer<typeof buttonSchema>;
+export type Thumbnail = z.infer<typeof thumbnailSchema>;
+export type Section = z.infer<typeof sectionSchema>;
+export type Gallery = z.infer<typeof gallerySchema>;
+export type Row = z.infer<typeof rowSchema>;
+export type Child = z.infer<typeof childSchema>;
+export type Container = z.infer<typeof containerSchema>;
+
+function childComponents(child: Child): (Child | Button | Thumbnail)[] {
+  if (child.type === 9) return [child, ...child.components, child.accessory];
+  if (child.type === 1) return [child, ...child.components];
+  return [child];
+}
+
+export function childSize(child: Child): number {
+  return childComponents(child).length;
+}
+
+export function countComponents(container: Container): number {
+  return 1 + container.components.reduce((sum, child) => sum + childSize(child), 0);
+}
+
+export function countGalleryItems(container: Container): number {
+  return container.components.reduce(
+    (sum, child) => sum + (child.type === 12 ? child.items.length : 0),
+    0,
+  );
+}
+
+// Copied components need fresh IDs. Keep emoji IDs, which refer to external assets.
+export function duplicateChild(child: Child): Child {
+  const copy = structuredClone(child);
+  for (const part of childComponents(copy)) delete part.id;
+  return copy;
+}
+
+export function embedIssues(component: Container, locale: Locale): Issue[] {
+  const issues: Issue[] = [];
+  const issue = (message: string) => issues.push({ path: 'component', message });
+  if (countComponents(component) > MAX_COMPONENTS)
+    issue(t(locale, 'validation.componentLimit', { max: MAX_COMPONENTS }));
+  if (countGalleryItems(component) > MAX_GALLERY_ITEMS)
+    issue(t(locale, 'validation.galleryLimit', { max: MAX_GALLERY_ITEMS }));
+
+  const ids = new Set<number>();
+  for (const { id } of [component, ...component.components.flatMap(childComponents)]) {
+    if (!id) continue; // Discord treats 0 as unspecified.
+    if (ids.has(id)) {
+      issue(t(locale, 'validation.duplicateId', { id }));
+      break;
+    }
+    ids.add(id);
+  }
+
+  const bytes = embedByteLength(component);
+  if (bytes > MAX_EMBED_BYTES)
+    issue(t(locale, 'validation.embedLimit', { bytes, max: MAX_EMBED_BYTES }));
+
+  return issues;
+}
+
+function buildLocalizedSchemas(locale: Locale) {
+  const { containerSchema, storedDesignSchema } =
+    locale === DEFAULT_LOCALE ? defaults : buildComponentSchemas(locale);
+  const editablePayloadSchema = z.strictObject({ component: containerSchema });
+
+  function checkEmbed({ component }: { component: Container }, ctx: z.RefinementCtx) {
+    for (const issue of embedIssues(component, locale))
+      ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
+  }
+
+  // Older cards and in-progress edits can exceed the current publication limits.
+  return {
+    editablePayloadSchema,
+    storedDesignSchema,
+    payloadSchema: editablePayloadSchema.superRefine(checkEmbed),
+    designSchema: storedDesignSchema.superRefine(checkEmbed),
+  };
 }
 
 const localizedSchemaCache = new Map<Locale, ReturnType<typeof buildLocalizedSchemas>>();
@@ -314,6 +256,8 @@ export function getLocalizedSchemas(locale: Locale = DEFAULT_LOCALE) {
   }
   return schemas;
 }
+
+export const { payloadSchema, designSchema } = getLocalizedSchemas();
 
 export function localizedParseOptions(locale: Locale) {
   return { error: () => t(locale, 'validation.invalid') };

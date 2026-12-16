@@ -3,10 +3,17 @@ import {
   CDN_PREFIX,
   countComponents,
   designSchema,
+  duplicateChild,
+  getLocalizedSchemas,
   initialDesign,
   normalizeMediaUrl,
   payloadSchema,
 } from '../src/shared/design';
+import {
+  embedByteLength,
+  renderComponentEmbed,
+  serializeComponentEmbed,
+} from '../src/shared/embed';
 
 const payload = (components: unknown[]) => ({ component: { type: 17, components } });
 describe('Discord payload validation', () => {
@@ -46,7 +53,32 @@ describe('Discord payload validation', () => {
       payloadSchema.safeParse(payload([...sections, { type: 10, content: '41' }])).success,
     ).toBe(false);
   });
-  it.each(['id', 'custom_id', 'sku_id'])('rejects forbidden button field %s', (key) => {
+  it('preserves link button IDs and only clears component IDs on duplication', () => {
+    const button = { type: 2, id: 42, style: 5, emoji: { id: '42' }, url: 'https://example.com' };
+    const row = { type: 1, id: 13, components: [button] };
+    const section = {
+      type: 9,
+      components: [{ type: 10, content: 'Link', id: 0 }],
+      accessory: { ...button, id: 0 },
+    };
+    const value = payload([row, section]);
+    const parsed = payloadSchema.parse(value);
+    expect(parsed).toEqual(value);
+    const copy = duplicateChild(parsed.component.components[0]);
+    expect(copy).not.toHaveProperty('id');
+    expect(copy).not.toHaveProperty('components.0.id');
+    expect(copy).toMatchObject({ components: [{ emoji: { id: '42' } }] });
+    expect(parsed).toEqual(value);
+    expect(payloadSchema.safeParse(payload([row, copy, section])).success).toBe(true);
+    expect(payloadSchema.safeParse(payload([row, { ...section, accessory: button }])).success).toBe(
+      false,
+    );
+    expect(
+      payloadSchema.safeParse(payload([{ ...section, accessory: { ...button, id: '42' } }]))
+        .success,
+    ).toBe(false);
+  });
+  it.each(['custom_id', 'sku_id', 'extra'])('rejects forbidden button field %s', (key) => {
     expect(
       payloadSchema.safeParse(
         payload([
@@ -170,5 +202,72 @@ describe('Discord CDN normalization', () => {
     expect(design.image).toBe(CDN_PREFIX + url);
     expect(JSON.stringify(design.component).split(CDN_PREFIX)).toHaveLength(3);
     expect(design.component.components[2]).toMatchObject({ components: [{ url }] });
+  });
+});
+
+describe('Component Embed limits', () => {
+  it.each(['zh-Hant', 'en'] as const)(
+    'counts all galleries together but excludes thumbnails (%s)',
+    (locale) => {
+      const media = { url: 'https://example.com/a.png' };
+      const gallery = (length: number) => ({
+        type: 12,
+        items: Array.from({ length }, () => ({ media })),
+      });
+      const section = {
+        type: 9,
+        components: [{ type: 10, content: 'x' }],
+        accessory: { type: 11, media },
+      };
+      const schemas = getLocalizedSchemas(locale);
+      const valid = payload([gallery(6), section, gallery(4)]);
+      const over = payload([gallery(6), section, gallery(5)]);
+      expect(schemas.payloadSchema.safeParse(valid).success).toBe(true);
+      expect(schemas.designSchema.safeParse({ ...initialDesign, ...valid }).success).toBe(true);
+      expect(schemas.payloadSchema.safeParse(over).success).toBe(false);
+      const result = schemas.designSchema.safeParse({ ...initialDesign, ...over });
+      expect(result.error?.issues[0].message).toContain(
+        locale === 'en' ? 'across all galleries' : '所有相簿',
+      );
+    },
+  );
+
+  it('counts the exact escaped UTF-8 script body at 3000 and 3001 bytes, excluding metadata', () => {
+    const content = '測試🌱</script>&';
+    const make = (text: string) => ({
+      type: 17 as const,
+      components: [{ type: 10 as const, content: text }],
+    });
+    const prefix = serializeComponentEmbed(make(content));
+    expect(prefix).toContain('測試🌱\\u003c/script\\u003e\\u0026');
+    const fit = content + 'a'.repeat(3000 - Buffer.byteLength(prefix));
+    const component = make(fit);
+    const html = renderComponentEmbed(component);
+    const body = html.slice(html.indexOf('>') + 1, html.lastIndexOf('<'));
+    expect(body).toBe(serializeComponentEmbed(component));
+    expect(Buffer.byteLength(body)).toBe(3000);
+    expect(embedByteLength(component)).toBe(3000);
+    expect(JSON.parse(body)).toEqual({ component });
+    const design = { ...initialDesign, description: '大'.repeat(500), component };
+    expect(designSchema.safeParse(design).success).toBe(true);
+    expect(payloadSchema.safeParse({ component }).success).toBe(true);
+    const over = make(fit + 'a');
+    expect(designSchema.safeParse({ ...design, component: over }).success).toBe(false);
+    expect(payloadSchema.safeParse({ component: over }).error?.issues[0].message).toContain('3001');
+    expect(
+      getLocalizedSchemas().storedDesignSchema.safeParse({ ...design, component: over }).success,
+    ).toBe(true);
+  });
+
+  it('includes the Discord attachment prefix when checking the byte limit', () => {
+    const url = 'https://cdn.discordapp.com/attachments/1/a.png';
+    const make = (content: string) =>
+      payload([
+        { type: 10, content },
+        { type: 12, items: [{ media: { url } }] },
+      ]);
+    const value = make('a'.repeat(3000 - Buffer.byteLength(JSON.stringify(make('')))));
+    expect(Buffer.byteLength(JSON.stringify(value))).toBe(3000);
+    expect(payloadSchema.safeParse(value).success).toBe(false);
   });
 });

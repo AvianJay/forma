@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  embedIssues,
   getLocalizedSchemas,
   issuesFrom,
   localizedParseOptions,
@@ -151,9 +152,13 @@ export function renderMetadata(
   url: string,
   type: 'article' | 'website' = 'article',
 ): string {
+  // Preserve the public page and Open Graph fallback for older, over-limit cards.
+  const embed = embedIssues(design.component, DEFAULT_LOCALE).length
+    ? ''
+    : renderComponentEmbed(design.component);
   return `<meta property="og:title" content="${htmlEscape(design.title)}"><meta property="og:description" content="${htmlEscape(design.description)}"><meta property="og:url" content="${htmlEscape(url)}"><meta property="og:type" content="${type}">
 ${design.image ? `<meta property="og:image" content="${htmlEscape(design.image)}">` : ''}<meta name="twitter:card" content="${design.image ? 'summary_large_image' : 'summary'}">
-${renderComponentEmbed(design.component)}`;
+${embed}`;
 }
 
 export function renderPage(design: Design, url: string, locale: Locale = DEFAULT_LOCALE): string {

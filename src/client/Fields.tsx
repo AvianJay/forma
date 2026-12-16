@@ -1,6 +1,13 @@
 import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
-import { normalizeMediaUrl, type Button, type Child, type Thumbnail } from '../shared/design';
+import {
+  MAX_COMPONENTS,
+  MAX_GALLERY_ITEMS,
+  normalizeMediaUrl,
+  type Button,
+  type Child,
+  type Thumbnail,
+} from '../shared/design';
 import { useI18n } from '../shared/I18nContext';
 
 export function Field({
@@ -178,9 +185,13 @@ function ThumbnailFields({
 
 export function ComponentFields({
   component,
+  componentCount,
+  galleryCount,
   onChange,
 }: {
   component: Child;
+  componentCount: number;
+  galleryCount: number;
   onChange: (component: Child) => void;
 }) {
   const { t } = useI18n();
@@ -248,7 +259,7 @@ export function ComponentFields({
           ))}
           <button
             className="add-small"
-            disabled={component.components.length >= 5}
+            disabled={componentCount >= MAX_COMPONENTS || component.components.length >= 5}
             onClick={() =>
               onChange({
                 ...component,
@@ -300,7 +311,7 @@ export function ComponentFields({
           ))}
           <button
             className="add-small"
-            disabled={component.components.length >= 3}
+            disabled={componentCount >= MAX_COMPONENTS || component.components.length >= 3}
             onClick={() =>
               onChange({
                 ...component,
@@ -406,13 +417,14 @@ export function ComponentFields({
           ))}
           <button
             className="add-small"
-            disabled={component.items.length >= 10}
+            disabled={galleryCount >= MAX_GALLERY_ITEMS}
             onClick={() =>
               onChange({ ...component, items: [...component.items, { media: { url: '' } }] })
             }
           >
             <Plus size={14} />
-            {t('field.addMedia')} <span>{component.items.length}/10</span>
+            {t('field.addMedia')}{' '}
+            <span>{t('editor.galleryCount', { count: galleryCount, max: MAX_GALLERY_ITEMS })}</span>
           </button>
           <p className="field-hint">{t('field.mediaFormats')}</p>
         </div>

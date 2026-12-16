@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 test('homepage has a crawler-readable Components V2 embed and a working editor', async ({
@@ -15,6 +16,10 @@ test('homepage has a crawler-readable Components V2 embed and a working editor',
   expect(body).toContain('property="og:type" content="website"');
   await page.goto('/');
   await expect(page.locator('.editor-panel')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Discord 官方文件' })).toHaveAttribute(
+    'href',
+    'https://docs.discord.com/developers/link-previews/component-embeds',
+  );
   await expect(page.getByRole('button', { name: '生成短連結', exact: true })).toBeEnabled();
 });
 
@@ -298,6 +303,10 @@ test('publish, crawl without JavaScript, copy, save manager link, update and del
   await page.goto('/');
   await page.getByRole('button', { name: '生成短連結', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Discord Embed Debugger' })).toHaveAttribute(
+    'href',
+    'https://discord.com/developers/embeds',
+  );
   await page.getByRole('button', { name: '複製短連結', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('已複製');
   const shareUrl = await page.getByLabel('公開短連結').inputValue();
@@ -385,4 +394,122 @@ test('drag and drop reordering of components', async ({ page }) => {
 
   await expect(blocks.nth(0)).toContainText('分隔線');
   await expect(blocks.nth(1)).toContainText('文字');
+});
+
+test('measures the final embed and blocks oversized JSON until corrected', async ({ page }) => {
+  await page.goto('/?lang=en');
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  const input = page.getByLabel('Component JSON');
+  const publish = page.getByRole('button', { name: 'Generate short link', exact: true });
+  const copy = page.getByRole('button', { name: 'Copy website embed code' });
+  const save = page.getByRole('button', { name: 'Export', exact: true });
+  const payload = {
+    component: { type: 17, components: [{ type: 10, content: '卡'.repeat(1000) }] },
+  };
+  await input.fill(JSON.stringify(payload));
+  await expect(page.locator('.validation')).toContainText('3000 bytes');
+  for (const button of [publish, copy, save]) await expect(button).toBeDisabled();
+  await page.getByRole('tab', { name: 'Visual editor' }).click();
+  const content = page.getByLabel('Text content', { exact: true });
+  await expect(content).toHaveValue('卡'.repeat(1000));
+  await content.fill('中文 & < > 🌱');
+  await expect(copy).toBeEnabled();
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  const json = await readFile(await download.path(), 'utf8');
+  const bytes = Buffer.byteLength(json);
+  expect(JSON.parse(json)).toEqual(JSON.parse(await input.inputValue()));
+  await expect(page.locator('.embed-usage')).toContainText(`${bytes} / 3000 bytes`);
+  const script = await page.locator('.embed-export textarea').inputValue();
+  expect(script).toBe(
+    `<script id="discord:component-embed" type="application/json">${json}</script>`,
+  );
+  await expect(publish).toBeEnabled();
+});
+
+test('shares gallery slots between the palette, duplicate and add-media controls', async ({
+  page,
+}) => {
+  await page.route('https://example.com/**', (route) => route.fulfill({ status: 404 }));
+  await page.goto('/');
+  const gallery = (n: number) => ({
+    type: 12,
+    items: Array(n).fill({ media: { url: 'https://example.com/p.jpg' } }),
+  });
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  await page.getByLabel('Component JSON').fill(
+    JSON.stringify({
+      component: { type: 17, components: [gallery(2), gallery(8)] },
+    }),
+  );
+  await page.getByRole('tab', { name: '視覺編輯' }).click();
+  const addGallery = page.locator('.component-palette').getByRole('button', { name: '媒體相簿' });
+  const addMedia = page.getByRole('button', { name: /新增圖片或影片/ });
+  const duplicate = page.getByRole('button', { name: '複製元件 1', exact: true });
+  for (const button of [addGallery, addMedia, duplicate]) await expect(button).toBeDisabled();
+  await page.locator('.component-block').first().locator('.remove-nested').last().click();
+  await expect(page.locator('.embed-usage')).toContainText('相簿合計 9 / 10');
+  for (const button of [addGallery, addMedia, duplicate]) await expect(button).toBeEnabled();
+  await duplicate.click();
+  await expect(addGallery).toBeDisabled();
+  await expect(page.getByRole('button', { name: '生成短連結', exact: true })).toBeEnabled();
+});
+
+test('a legacy management link opens with over-limit content intact', async ({ page }) => {
+  const text = '舊'.repeat(1000);
+  await page.route('**/api/links/OldLink123*', (route) =>
+    route.fulfill({
+      json: {
+        design: {
+          schemaVersion: 1,
+          title: 'Legacy',
+          description: '',
+          component: { type: 17, components: [{ type: 10, content: text }] },
+        },
+      },
+    }),
+  );
+  await page.goto('/manage/OldLink123#token=' + 'a'.repeat(43));
+  const content = page.getByLabel('文字內容', { exact: true });
+  await expect(content).toHaveValue(text);
+  await expect(page.getByRole('button', { name: '刪除此連結' })).toBeEnabled();
+  const save = page.getByRole('button', { name: '儲存變更' });
+  await expect(save).toBeDisabled();
+  await content.fill('修正後');
+  await expect(save).toBeEnabled();
+});
+
+test('restores newly supported button IDs from the JSON draft instead of a stale preview', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  await page.evaluate(() => {
+    const key = 'forma:draft:v1';
+    const draft = JSON.parse(localStorage.getItem(key)!);
+    draft.mode = 'json';
+    draft.raw = JSON.stringify({
+      component: {
+        type: 17,
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, id: 42, style: 5, label: 'Restored button', url: 'https://example.com' },
+            ],
+          },
+        ],
+      },
+    });
+    localStorage.setItem(key, JSON.stringify(draft));
+  });
+  await page.reload();
+  await expect(page.locator('.discord-card')).toContainText('Restored button');
+  await page.getByRole('tab', { name: '視覺編輯' }).click();
+  await page.getByRole('button', { name: '複製元件 1', exact: true }).click();
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  const { component } = JSON.parse(await page.getByLabel('Component JSON').inputValue());
+  expect(component.components[0].components[0].id).toBe(42);
+  expect(component.components[1].components[0]).not.toHaveProperty('id');
+  await expect(page.getByRole('button', { name: '生成短連結', exact: true })).toBeEnabled();
 });

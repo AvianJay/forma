@@ -439,15 +439,21 @@ fieldset {
   box-shadow: none;
   flex-shrink: 0;
 }
-.component-heading {
+.embed-usage {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 13px;
+  gap: 6px 12px;
+  margin: -8px 0 20px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #a7abb4;
 }
-.component-heading > span {
-  font-size: 10px;
-  color: #777d87;
+.embed-usage .over-limit {
+  color: #ffa59e;
+}
+.component-heading {
+  margin-bottom: 13px;
 }
 .component-list {
   display: grid;
@@ -1194,6 +1200,10 @@ fieldset {
 .result-dialog .publish-button svg {
   margin: 0 !important;
 }
+.dialog-footnote a {
+  color: #bcdf96;
+  white-space: nowrap;
+}
 .result-dialog .dialog-footnote {
   font-size: 10px;
   color: #767e8c;
@@ -1453,6 +1463,28 @@ fieldset {
   }
   .result-dialog h2 {
     font-size: 20px;
+  }
+}
+@media (max-width: 380px) {
+  .topbar {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+  .brand {
+    gap: 6px;
+  }
+  .language-select select {
+    width: 76px;
+    padding-right: 8px;
+  }
+  .docs-link {
+    gap: 3px;
+  }
+  .panel-bar {
+    padding-inline: 12px;
+  }
+  .editor-tabs {
+    gap: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

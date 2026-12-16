@@ -283,6 +283,60 @@ describe('Worker with real local D1', () => {
     expect(head.status).toBe(200);
     expect(await head.text()).toBe('');
   });
+  it('rejects oversized creates and updates while keeping legacy cards readable and repairable', async () => {
+    const old = {
+      ...initialDesign,
+      component: {
+        type: 17 as const,
+        components: [{ type: 10 as const, content: '長'.repeat(1000) }],
+      },
+    };
+    const rejected = await worker.fetch(request('/api/links?lang=en', 'POST', old), env);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({
+      issues: [{ path: 'component', message: expect.stringContaining('3000 bytes') }],
+    });
+    expect(await env.DB.prepare('SELECT COUNT(*) AS total FROM links').first('total')).toBe(0);
+
+    const link = await createLink(env.DB, old);
+    const api = '/api/links/' + link.id;
+    const page = '/s/' + link.id;
+    const body = await (await worker.fetch(request(page), env)).text();
+    expect(body).toContain('property="og:title"');
+    expect(body).toContain('長'.repeat(1000));
+    expect(body).not.toContain('discord:component-embed');
+    expect((await worker.fetch(request(api, 'PUT', old, link.token), env)).status).toBe(400);
+    expect(await (await worker.fetch(request(api), env)).json()).toMatchObject({ design: old });
+    expect((await worker.fetch(request(api, 'PUT', initialDesign, link.token), env)).status).toBe(
+      200,
+    );
+    expect(await (await worker.fetch(request(page), env)).text()).toContain(
+      'discord:component-embed',
+    );
+  });
+
+  it('checks the combined gallery limit and preserves numeric button IDs on the API', async () => {
+    const gallery = {
+      type: 12,
+      items: Array(6).fill({ media: { url: 'https://example.com/photo.png' } }),
+    };
+    const row = {
+      type: 1,
+      components: [{ type: 2, id: 7, style: 5, label: 'Open', url: 'https://example.com' }],
+    };
+    const design = { ...initialDesign, component: { type: 17, components: [gallery, row] } };
+    const res = await worker.fetch(request('/api/links', 'POST', design), env);
+    expect(res.status).toBe(201);
+    const { id, manageUrl } = (await res.json()) as { id: string; manageUrl: string };
+    const token = new URLSearchParams(new URL(manageUrl).hash.slice(1)).get('token')!;
+    const api = '/api/links/' + id;
+    const over = { ...design, component: { type: 17, components: [gallery, row, gallery] } };
+    const bad = await worker.fetch(request(api, 'PUT', over, token), env);
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).toContain('所有相簿');
+    expect(await (await worker.fetch(request(api), env)).json()).toMatchObject({ design });
+  });
+
   it('normalizes Discord CDN URLs on direct API writes', async () => {
     const response = await worker.fetch(
       request('/api/links', 'POST', {
