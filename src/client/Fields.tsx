@@ -1,11 +1,15 @@
 import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
-  MAX_COMPONENTS,
   MAX_GALLERY_ITEMS,
   normalizeMediaUrl,
+  THUMBNAIL_SIZES,
   type Button,
-  type Child,
+  type CollapsibleItem,
+  type Gallery,
+  type MenuItem,
+  type Separator,
+  type Text,
   type Thumbnail,
 } from '../shared/design';
 import { useI18n } from '../shared/I18nContext';
@@ -75,7 +79,69 @@ function UrlField({
     </Field>
   );
 }
-function ButtonFields({
+function LinkOptions<T extends Button | MenuItem>({
+  value,
+  disableLabel,
+  onChange,
+}: {
+  value: T;
+  disableLabel: string;
+  onChange: (value: T) => void;
+}) {
+  const { t } = useI18n();
+  const { emoji } = value;
+  return (
+    <details className="sub-options">
+      <summary>{t('field.emojiOptions')}</summary>
+      <div className="field-stack">
+        <Field label="Emoji">
+          <input
+            value={emoji?.name || ''}
+            placeholder={t('field.emojiExample')}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                emoji:
+                  e.target.value || emoji?.id
+                    ? { ...emoji, name: e.target.value || undefined }
+                    : undefined,
+              })
+            }
+          />
+        </Field>
+        <Field label={t('field.customEmojiId')}>
+          <input
+            inputMode="numeric"
+            value={emoji?.id || ''}
+            placeholder={t('field.customEmojiPlaceholder')}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                emoji:
+                  e.target.value || emoji?.name
+                    ? { ...emoji, id: e.target.value || undefined }
+                    : undefined,
+              })
+            }
+          />
+        </Field>
+        {emoji?.id && (
+          <Check
+            label={t('field.animatedEmoji')}
+            checked={emoji.animated}
+            onChange={(animated) => onChange({ ...value, emoji: { ...emoji, animated } })}
+          />
+        )}
+        <Check
+          label={disableLabel}
+          checked={value.disabled}
+          onChange={(disabled) => onChange({ ...value, disabled })}
+        />
+      </div>
+    </details>
+  );
+}
+export function ButtonFields({
   button,
   onChange,
 }: {
@@ -101,58 +167,80 @@ function ButtonFields({
           onChange={(e) => onChange({ ...button, url: e.target.value })}
         />
       </Field>
-      <details className="sub-options">
-        <summary>{t('field.emojiOptions')}</summary>
-        <div className="field-stack">
-          <Field label="Emoji">
-            <input
-              value={button.emoji?.name || ''}
-              placeholder={t('field.emojiExample')}
-              onChange={(e) =>
-                onChange({
-                  ...button,
-                  emoji:
-                    e.target.value || button.emoji?.id
-                      ? { ...button.emoji, name: e.target.value || undefined }
-                      : undefined,
-                })
-              }
-            />
-          </Field>
-          <Field label={t('field.customEmojiId')}>
-            <input
-              inputMode="numeric"
-              value={button.emoji?.id || ''}
-              placeholder={t('field.customEmojiPlaceholder')}
-              onChange={(e) =>
-                onChange({
-                  ...button,
-                  emoji:
-                    e.target.value || button.emoji?.name
-                      ? { ...button.emoji, id: e.target.value || undefined }
-                      : undefined,
-                })
-              }
-            />
-          </Field>
-          {button.emoji?.id && (
-            <Check
-              label={t('field.animatedEmoji')}
-              checked={button.emoji.animated}
-              onChange={(animated) => onChange({ ...button, emoji: { ...button.emoji, animated } })}
-            />
-          )}
-          <Check
-            label={t('field.disableButton')}
-            checked={button.disabled}
-            onChange={(disabled) => onChange({ ...button, disabled })}
-          />
-        </div>
-      </details>
+      <LinkOptions value={button} disableLabel={t('field.disableButton')} onChange={onChange} />
     </div>
   );
 }
-function ThumbnailFields({
+export function MenuItemFields({
+  item,
+  onChange,
+}: {
+  item: MenuItem;
+  onChange: (item: MenuItem) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="field-stack">
+      <Field label={t('field.menuItemLabel')}>
+        <input
+          value={item.label}
+          placeholder={t('field.openLink')}
+          maxLength={80}
+          onChange={(e) => onChange({ ...item, label: e.target.value })}
+        />
+      </Field>
+      <Field label={t('field.destinationUrl')}>
+        <input
+          type="url"
+          value={item.url}
+          placeholder="https://…"
+          onChange={(e) => onChange({ ...item, url: e.target.value })}
+        />
+      </Field>
+      <Field label={t('field.menuItemDescription')}>
+        <input
+          value={item.description || ''}
+          maxLength={100}
+          onChange={(e) => onChange({ ...item, description: e.target.value || undefined })}
+        />
+      </Field>
+      <LinkOptions value={item} disableLabel={t('field.disableMenuItem')} onChange={onChange} />
+    </div>
+  );
+}
+export function CollapsibleItemFields({
+  item,
+  onChange,
+}: {
+  item: CollapsibleItem;
+  onChange: (item: CollapsibleItem) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="field-stack">
+      <Field label={t('field.collapsibleLabel')}>
+        <input
+          value={item.label}
+          maxLength={100}
+          onChange={(e) => onChange({ ...item, label: e.target.value })}
+        />
+      </Field>
+      <Field label={t('field.collapsibleDescription')} hint={t('field.collapsiblePlainText')}>
+        <input
+          value={item.description || ''}
+          maxLength={100}
+          onChange={(e) => onChange({ ...item, description: e.target.value || undefined })}
+        />
+      </Field>
+      <Check
+        label={t('field.collapsibleExpanded')}
+        checked={item.expanded}
+        onChange={(expanded) => onChange({ ...item, expanded: expanded || undefined })}
+      />
+    </div>
+  );
+}
+export function ThumbnailFields({
   thumbnail,
   onChange,
 }: {
@@ -167,6 +255,24 @@ function ThumbnailFields({
         value={thumbnail.media.url}
         onChange={(url) => onChange({ ...thumbnail, media: { url } })}
       />
+      <Field label={t('field.thumbnailSize')} hint={t('field.thumbnailSizeHint')}>
+        <select
+          value={thumbnail.size ?? 0}
+          onChange={(e) =>
+            onChange({
+              ...thumbnail,
+              // Large Responsive is the default, so leave it out of the 3,000-byte payload.
+              size: (Number(e.target.value) || undefined) as Thumbnail['size'],
+            })
+          }
+        >
+          {THUMBNAIL_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {t(`field.size${size}`)}
+            </option>
+          ))}
+        </select>
+      </Field>
       <Field label={t('field.imageAlt')}>
         <input
           value={thumbnail.description || ''}
@@ -183,16 +289,14 @@ function ThumbnailFields({
   );
 }
 
-export function ComponentFields({
+export function ContentFields({
   component,
-  componentCount,
   galleryCount,
   onChange,
 }: {
-  component: Child;
-  componentCount: number;
+  component: Text | Separator | Gallery;
   galleryCount: number;
-  onChange: (component: Child) => void;
+  onChange: (component: Text | Separator | Gallery) => void;
 }) {
   const { t } = useI18n();
   switch (component.type) {
@@ -225,139 +329,6 @@ export function ComponentFields({
               <option value={2}>{t('field.spacingLarge')}</option>
             </select>
           </Field>
-        </div>
-      );
-    case 1:
-      return (
-        <div className="field-stack">
-          {component.components.map((button, i) => (
-            <fieldset className="nested" key={i}>
-              <legend>{t('field.buttonLegend', { index: i + 1 })}</legend>
-              <button
-                className="remove-nested icon-button"
-                aria-label={t('field.deleteButton', { index: i + 1 })}
-                disabled={component.components.length === 1}
-                onClick={() =>
-                  onChange({
-                    ...component,
-                    components: component.components.filter((_, n) => n !== i),
-                  })
-                }
-              >
-                <X size={14} />
-              </button>
-              <ButtonFields
-                button={button}
-                onChange={(value) =>
-                  onChange({
-                    ...component,
-                    components: component.components.map((b, n) => (n === i ? value : b)),
-                  })
-                }
-              />
-            </fieldset>
-          ))}
-          <button
-            className="add-small"
-            disabled={componentCount >= MAX_COMPONENTS || component.components.length >= 5}
-            onClick={() =>
-              onChange({
-                ...component,
-                components: [
-                  ...component.components,
-                  { type: 2, style: 5, label: t('field.openLink'), url: 'https://example.com' },
-                ],
-              })
-            }
-          >
-            <Plus size={14} />
-            {t('field.addButton')} <span>{component.components.length}/5</span>
-          </button>
-        </div>
-      );
-    case 9:
-      return (
-        <div className="field-stack">
-          {component.components.map((text, i) => (
-            <div className="nested text-nested" key={i}>
-              <Field label={t('field.sectionText', { index: i + 1 })}>
-                <textarea
-                  rows={3}
-                  value={text.content}
-                  onChange={(e) =>
-                    onChange({
-                      ...component,
-                      components: component.components.map((t, n) =>
-                        n === i ? { ...t, content: e.target.value } : t,
-                      ),
-                    })
-                  }
-                />
-              </Field>
-              {component.components.length > 1 && (
-                <button
-                  className="text-action"
-                  onClick={() =>
-                    onChange({
-                      ...component,
-                      components: component.components.filter((_, n) => n !== i),
-                    })
-                  }
-                >
-                  {t('field.removeParagraph')}
-                </button>
-              )}
-            </div>
-          ))}
-          <button
-            className="add-small"
-            disabled={componentCount >= MAX_COMPONENTS || component.components.length >= 3}
-            onClick={() =>
-              onChange({
-                ...component,
-                components: [
-                  ...component.components,
-                  { type: 10, content: t('starter.paragraph') },
-                ],
-              })
-            }
-          >
-            <Plus size={14} />
-            {t('field.addParagraph')} <span>{component.components.length}/3</span>
-          </button>
-          <Field label={t('field.accessory')}>
-            <select
-              value={component.accessory.type}
-              onChange={(e) =>
-                onChange({
-                  ...component,
-                  accessory:
-                    e.target.value === '11'
-                      ? { type: 11, media: { url: '' } }
-                      : {
-                          type: 2,
-                          style: 5,
-                          label: t('starter.learnMore'),
-                          url: 'https://example.com',
-                        },
-                })
-              }
-            >
-              <option value={11}>{t('field.thumbnail')}</option>
-              <option value={2}>{t('field.linkButton')}</option>
-            </select>
-          </Field>
-          {component.accessory.type === 11 ? (
-            <ThumbnailFields
-              thumbnail={component.accessory}
-              onChange={(accessory) => onChange({ ...component, accessory })}
-            />
-          ) : (
-            <ButtonFields
-              button={component.accessory}
-              onChange={(accessory) => onChange({ ...component, accessory })}
-            />
-          )}
         </div>
       );
     case 12:

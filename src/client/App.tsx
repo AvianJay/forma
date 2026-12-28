@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowUpRight,
-  ArrowDown,
-  ArrowUp,
   Braces,
   Check as CheckIcon,
   ChevronDown,
@@ -10,31 +8,23 @@ import {
   Download,
   ExternalLink,
   Eye,
-  GalleryHorizontalEnd,
-  GripVertical,
   Layers,
   LayoutTemplate,
   Link2,
   LoaderCircle,
-  Minus,
-  MousePointer2,
-  Plus,
+  Monitor,
   Send,
   ShieldCheck,
+  Smartphone,
   Trash2,
-  Type,
   Upload,
   X,
 } from 'lucide-react';
 import {
-  childName,
-  childSize,
   countComponents,
   countGalleryItems,
-  createChild,
   createInitialDesign,
   draftDesignSchema,
-  duplicateChild,
   embedIssues,
   getLocalizedSchemas,
   issuesFrom,
@@ -43,7 +33,6 @@ import {
   MAX_COMPONENTS,
   MAX_GALLERY_ITEMS,
   normalizeMediaUrl,
-  type Child,
   type Container,
   type Design,
   type Issue,
@@ -57,17 +46,12 @@ import {
 } from '../shared/embed';
 import { addLocaleParam, t as translate, type Locale } from '../shared/i18n';
 import { Preview } from '../shared/Preview';
-import { Check, ComponentFields, Field } from './Fields';
+import { ComponentEditor, useOpenNodes } from './ComponentEditor';
+import { Check, Field } from './Fields';
+import { adoptKeys } from './tree';
 
 const DRAFT_KEY = 'forma:draft:v1';
 const serialize = (design: Design) => JSON.stringify({ component: design.component }, null, 2);
-const icons = {
-  10: Type,
-  9: LayoutTemplate,
-  12: GalleryHorizontalEnd,
-  14: Minus,
-  1: MousePointer2,
-};
 const managerId = /^\/manage\/([A-Za-z0-9]{10})$/.exec(location.pathname)?.[1];
 const managerToken = managerId
   ? new URLSearchParams(location.hash.slice(1)).get('token') || ''
@@ -149,7 +133,8 @@ export function App({
   const [raw, setRaw] = useState(draft.raw);
   const [mode, setMode] = useState<'visual' | 'json'>(draft.mode);
   const [mobileTab, setMobileTab] = useState('edit');
-  const [selected, setSelected] = useState<number | null>(0);
+  const [openNodes, setOpenNodes] = useOpenNodes(draft.design.component);
+  const [narrowPreview, setNarrowPreview] = useState(false);
   const [loading, setLoading] = useState(!!managerId);
   const [busy, setBusy] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -159,9 +144,6 @@ export function App({
   const [storageFailed, setStorageFailed] = useState(false);
   const [result, setResult] = useState<{ url: string; manageUrl?: string } | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  const [dropPosition, setDropPosition] = useState<'above' | 'below' | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const deleteRef = useRef<HTMLDialogElement>(null);
@@ -203,6 +185,7 @@ export function App({
         if (!loaded.success) throw new Error(t('error.loadLink'));
         const value = loaded.data;
         if (!ignore) {
+          adoptKeys(value.component, design.component);
           setDesign(value);
           setRaw(serialize(value));
           setLoading(false);
@@ -260,41 +243,11 @@ export function App({
     dirtyRef.current = true;
     // Keep structurally valid JSON editable even when it needs shortening.
     const { component } = parseJson(value, locale);
-    if (component) setDesign((previous) => ({ ...previous, component }));
-  }
-  function updateChild(index: number, child: Child) {
-    update({
-      ...design,
-      component: {
-        ...design.component,
-        components: design.component.components.map((c, i) => (i === index ? child : c)),
-      },
-    });
-  }
-  function move(index: number, offset: number) {
-    const list = [...design.component.components];
-    [list[index], list[index + offset]] = [list[index + offset], list[index]];
-    update({ ...design, component: { ...design.component, components: list } });
-    setSelected(index + offset);
-  }
-  function reorder(from: number, to: number, pos: 'above' | 'below') {
-    if (from === to) return;
-    const list = [...design.component.components];
-    const [item] = list.splice(from, 1);
-    const insertIndex = from < to ? (pos === 'above' ? to - 1 : to) : pos === 'above' ? to : to + 1;
-    list.splice(insertIndex, 0, item);
-    update({ ...design, component: { ...design.component, components: list } });
-    setSelected(insertIndex);
-  }
-  function add(type: Child['type']) {
-    update({
-      ...design,
-      component: {
-        ...design.component,
-        components: [...design.component.components, createChild(type, locale)],
-      },
-    });
-    setSelected(design.component.components.length);
+    if (component)
+      setDesign((previous) => ({
+        ...previous,
+        component: adoptKeys(component, previous.component),
+      }));
   }
   async function copy(text: string, onFailure?: () => void) {
     try {
@@ -341,6 +294,7 @@ export function App({
           ),
         );
       if (!data.url) throw new Error(t('error.serverNoLink'));
+      adoptKeys(parsed.data.component, design.component);
       setDesign(parsed.data);
       setRaw(serialize(parsed.data));
       dirtyRef.current = false;
@@ -625,190 +579,13 @@ export function App({
                         {t('editor.compose')}
                       </div>
                     </div>
-                    <div className="component-list">
-                      {design.component.components.map((child, index) => {
-                        const Icon = icons[child.type];
-                        const isDragging = dragIndex === index;
-                        const isDropTarget = dragOverIndex === index && dropPosition;
-                        return (
-                          <article
-                            className={`component-block ${selected === index ? 'selected' : ''} ${isDragging ? 'dragging' : ''} ${isDropTarget ? `drop-${dropPosition}` : ''}`}
-                            key={index}
-                            onDragOver={(e) => {
-                              if (dragIndex === null || dragIndex === index) return;
-                              e.preventDefault();
-                              e.dataTransfer.dropEffect = 'move';
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const midY = rect.top + rect.height / 2;
-                              const pos = e.clientY < midY ? 'above' : 'below';
-                              if (dragOverIndex !== index || dropPosition !== pos) {
-                                setDragOverIndex(index);
-                                setDropPosition(pos);
-                              }
-                            }}
-                            onDragLeave={(e) => {
-                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                                if (dragOverIndex === index) {
-                                  setDragOverIndex(null);
-                                  setDropPosition(null);
-                                }
-                              }
-                            }}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              if (dragIndex === null || dragIndex === index) {
-                                setDragIndex(null);
-                                setDragOverIndex(null);
-                                setDropPosition(null);
-                                return;
-                              }
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const midY = rect.top + rect.height / 2;
-                              const pos = e.clientY < midY ? 'above' : 'below';
-                              reorder(dragIndex, index, pos);
-                              setDragIndex(null);
-                              setDragOverIndex(null);
-                              setDropPosition(null);
-                            }}
-                          >
-                            <div className="component-toolbar">
-                              <div
-                                className="drag-handle"
-                                draggable
-                                title={t('component.dragTitle')}
-                                aria-label={t('component.dragLabel', { index: index + 1 })}
-                                onDragStart={(e) => {
-                                  e.dataTransfer.setData('text/plain', String(index));
-                                  e.dataTransfer.effectAllowed = 'move';
-                                  const block = (e.currentTarget as HTMLElement).closest(
-                                    '.component-block',
-                                  ) as HTMLElement;
-                                  if (block) {
-                                    e.dataTransfer.setDragImage(block, 20, 20);
-                                  }
-                                  setDragIndex(index);
-                                }}
-                                onDragEnd={() => {
-                                  setDragIndex(null);
-                                  setDragOverIndex(null);
-                                  setDropPosition(null);
-                                }}
-                              >
-                                <GripVertical className="grip" size={15} />
-                              </div>
-                              <button
-                                className="component-select"
-                                aria-expanded={selected === index}
-                                onClick={() => setSelected(selected === index ? null : index)}
-                              >
-                                <span className="component-icon">
-                                  <Icon size={16} />
-                                </span>
-                                <span>{childName(child.type, locale)}</span>
-                                <span className="component-index">
-                                  {String(index + 1).padStart(2, '0')}
-                                </span>
-                              </button>
-                              <div className="component-actions">
-                                <button
-                                  className="icon-button"
-                                  aria-label={t('component.moveUpLabel', { index: index + 1 })}
-                                  title={t('component.moveUp')}
-                                  disabled={index === 0}
-                                  onClick={() => move(index, -1)}
-                                >
-                                  <ArrowUp size={14} />
-                                </button>
-                                <button
-                                  className="icon-button"
-                                  aria-label={t('component.moveDownLabel', { index: index + 1 })}
-                                  title={t('component.moveDown')}
-                                  disabled={index === design.component.components.length - 1}
-                                  onClick={() => move(index, 1)}
-                                >
-                                  <ArrowDown size={14} />
-                                </button>
-                                <button
-                                  className="icon-button"
-                                  aria-label={t('component.copyLabel', { index: index + 1 })}
-                                  title={t('component.copy')}
-                                  disabled={
-                                    componentCount + childSize(child) > MAX_COMPONENTS ||
-                                    (child.type === 12 &&
-                                      galleryCount + child.items.length > MAX_GALLERY_ITEMS)
-                                  }
-                                  onClick={() => {
-                                    const list = [...design.component.components];
-                                    list.splice(index + 1, 0, duplicateChild(child));
-                                    update({
-                                      ...design,
-                                      component: { ...design.component, components: list },
-                                    });
-                                    setSelected(index + 1);
-                                  }}
-                                >
-                                  <Copy size={14} />
-                                </button>
-                                <button
-                                  className="icon-button danger"
-                                  aria-label={t('component.deleteLabel', { index: index + 1 })}
-                                  title={t('component.delete')}
-                                  onClick={() => {
-                                    update({
-                                      ...design,
-                                      component: {
-                                        ...design.component,
-                                        components: design.component.components.filter(
-                                          (_, i) => i !== index,
-                                        ),
-                                      },
-                                    });
-                                    setSelected(null);
-                                  }}
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              </div>
-                            </div>
-                            {selected === index && (
-                              <div className="component-fields">
-                                <ComponentFields
-                                  component={child}
-                                  componentCount={componentCount}
-                                  galleryCount={galleryCount}
-                                  onChange={(value) => updateChild(index, value)}
-                                />
-                              </div>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                    <div className="add-components">
-                      <div>
-                        <Plus size={14} />
-                        {t('component.add')}
-                      </div>
-                      <div className="component-palette">
-                        {([10, 9, 12, 14, 1] as const).map((type) => {
-                          const Icon = icons[type];
-                          return (
-                            <button
-                              key={type}
-                              disabled={
-                                componentCount + childSize(createChild(type, locale)) >
-                                  MAX_COMPONENTS ||
-                                (type === 12 && galleryCount >= MAX_GALLERY_ITEMS)
-                              }
-                              onClick={() => add(type)}
-                            >
-                              <Icon size={17} />
-                              <span>{childName(type, locale)}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <ComponentEditor
+                      component={design.component}
+                      issues={validation}
+                      open={openNodes}
+                      setOpen={setOpenNodes}
+                      onChange={(component) => update({ ...design, component })}
+                    />
                   </>
                 ) : (
                   <div className="json-editor">
@@ -892,12 +669,22 @@ export function App({
                 <Eye size={16} />
                 {t('workspace.preview')}
               </span>
+              <div className="preview-width" role="group" aria-label={t('preview.width')}>
+                <button aria-pressed={!narrowPreview} onClick={() => setNarrowPreview(false)}>
+                  <Monitor size={13} />
+                  {t('preview.wide')}
+                </button>
+                <button aria-pressed={narrowPreview} onClick={() => setNarrowPreview(true)}>
+                  <Smartphone size={13} />
+                  {t('preview.narrow')}
+                </button>
+              </div>
               <span className="live-pill">
                 <i />
                 LIVE
               </span>
             </div>
-            <div className="preview-surface">
+            <div className={`preview-surface ${narrowPreview ? 'narrow' : ''}`}>
               <div className="channel-label">
                 <span>#</span> {t('preview.channel')}{' '}
                 <span className="channel-icon">

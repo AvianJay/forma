@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   CDN_PREFIX,
   countComponents,
+  countGalleryItems,
   designSchema,
-  duplicateChild,
+  draftDesignSchema,
+  duplicateNode,
   getLocalizedSchemas,
   initialDesign,
+  issuesFrom,
+  localizedParseOptions,
   normalizeMediaUrl,
   payloadSchema,
 } from '../src/shared/design';
@@ -14,6 +18,7 @@ import {
   renderComponentEmbed,
   serializeComponentEmbed,
 } from '../src/shared/embed';
+import * as f from './fixtures';
 
 const payload = (components: unknown[]) => ({ component: { type: 17, components } });
 describe('Discord payload validation', () => {
@@ -64,7 +69,7 @@ describe('Discord payload validation', () => {
     const value = payload([row, section]);
     const parsed = payloadSchema.parse(value);
     expect(parsed).toEqual(value);
-    const copy = duplicateChild(parsed.component.components[0]);
+    const copy = duplicateNode(parsed.component.components[0]);
     expect(copy).not.toHaveProperty('id');
     expect(copy).not.toHaveProperty('components.0.id');
     expect(copy).toMatchObject({ components: [{ emoji: { id: '42' } }] });
@@ -269,5 +274,187 @@ describe('Component Embed limits', () => {
     const value = make('a'.repeat(3000 - Buffer.byteLength(JSON.stringify(make('')))));
     expect(Buffer.byteLength(JSON.stringify(value))).toBe(3000);
     expect(payloadSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('Collapsibles, Overflow Menus and thumbnail sizes', () => {
+  const accepts = (...components: unknown[]) =>
+    payloadSchema.safeParse(f.payload(...components)).success;
+  const issues = (component: unknown, locale: 'zh-Hant' | 'en' = 'en') => {
+    const result = getLocalizedSchemas(locale).payloadSchema.safeParse(
+      f.payload(component),
+      localizedParseOptions(locale),
+    );
+    return result.success ? [] : issuesFrom(result.error);
+  };
+
+  it('accepts every new component and field, and keeps them intact', () => {
+    const { component } = payloadSchema.parse({ component: f.showcase });
+    const prefixed = JSON.stringify(f.showcase)
+      .replace(f.nestedUrls.thumbnail, CDN_PREFIX + f.nestedUrls.thumbnail)
+      .replace(f.nestedUrls.gallery, CDN_PREFIX + f.nestedUrls.gallery);
+    // Nested media gets the CDN prefix; the menu destination with the same URL does not.
+    expect(component).toEqual(JSON.parse(prefixed));
+    expect(JSON.stringify(component).split(CDN_PREFIX)).toHaveLength(3);
+    expect(payloadSchema.parse({ component })).toEqual({ component });
+    expect(draftDesignSchema.parse({ ...initialDesign, component }).component).toEqual(component);
+  });
+
+  it('accepts minimal shapes and each thumbnail size', () => {
+    expect(accepts(f.collapsible(), f.row(f.menu()), f.section(f.menu()))).toBe(true);
+    for (const size of [0, 1, 2, 3, 4, undefined])
+      expect(accepts(f.section({ type: 11, ...f.image, size }))).toBe(true);
+    for (const size of [-1, 5, 1.5, '1', null])
+      expect(accepts(f.section({ type: 11, ...f.image, size }))).toBe(false);
+  });
+
+  it.each([
+    ['a Collapsible inside a Collapsible', f.collapsible(f.item(f.collapsible()))],
+    [
+      'a Container inside a Collapsible',
+      f.collapsible(f.item({ type: 17, components: [f.text()] })),
+    ],
+    ['a File inside a Collapsible', f.collapsible(f.item({ type: 13, file: {} }))],
+    ['a bare Button inside a Collapsible', f.collapsible(f.item(f.button))],
+    ['a bare Thumbnail inside a Collapsible', f.collapsible(f.item({ type: 11, ...f.image }))],
+    ['a Collapsible inside an Action Row', f.row(f.collapsible())],
+    ['a Collapsible as an accessory', f.section(f.collapsible())],
+    ['a top-level Overflow Menu', f.menu()],
+    ['a top-level Menu Action Item', f.menuItem()],
+    ['a Menu Action Item inside an Action Row', f.row(f.menuItem())],
+    ['a Menu Action Item as an accessory', f.section(f.menuItem())],
+    ['a Button inside a menu group', f.row(f.menu({ components: [f.button] }))],
+    ['an Overflow Menu inside a menu group', f.row(f.menu({ components: [f.menu()] }))],
+    ['a String Select', f.row({ type: 3, custom_id: 'x', options: [] })],
+    ['a File', { type: 13, file: { url: 'attachment://a.txt' } }],
+    ['a Color Picker', { type: 28, custom_id: 'x' }],
+  ])('rejects %s', (_, component) => expect(accepts(component)).toBe(false));
+
+  it.each([
+    ['a missing label', { components: [f.text()] }],
+    ['an empty label', { ...f.item(), label: '' }],
+    ['a 101-character label', { ...f.item(), label: 'x'.repeat(101) }],
+    ['an empty description', { ...f.item(), description: '' }],
+    ['a 101-character description', { ...f.item(), description: 'x'.repeat(101) }],
+    ['a non-boolean expanded', { ...f.item(), expanded: 1 }],
+    ['no components', { label: 'x', components: [] }],
+    ['an unknown field', { ...f.item(), emoji: { name: 'x' } }],
+  ])('rejects a collapsible item with %s', (_, item) =>
+    expect(accepts(f.collapsible(item))).toBe(false),
+  );
+
+  it.each([
+    ['the default style', { style: 1 }],
+    ['the danger style', { style: 2 }],
+    ['no style', { style: undefined }],
+    ['a custom_id', { custom_id: 'x' }],
+    ['no URL', { url: undefined }],
+    ['an unsafe URL', { url: 'javascript:alert(1)' }],
+    ['a 513-character URL', { url: 'https://example.com/'.padEnd(513, 'a') }],
+    ['no label', { label: undefined }],
+    ['only an emoji', { label: undefined, emoji: { name: 'x' } }],
+    ['an 81-character label', { label: 'x'.repeat(81) }],
+    ['a 101-character description', { description: 'x'.repeat(101) }],
+  ])('rejects a Menu Action Item with %s', (_, extra) =>
+    expect(accepts(f.row(f.menu({ components: [f.menuItem(extra)] })))).toBe(false),
+  );
+
+  it('enforces item, group and row limits at their boundaries', () => {
+    const times = <T>(length: number, value: T) => Array.from({ length }, () => value);
+    const group = (n: number, label?: string) => ({ label, components: times(n, f.menuItem()) });
+    expect(accepts(f.collapsible(...times(10, f.item())))).toBe(true);
+    expect(accepts(f.collapsible(...times(11, f.item())))).toBe(false);
+    expect(accepts({ type: 24, items: [] })).toBe(false);
+    expect(accepts(f.row(f.menu(group(8, 'x'.repeat(80)))))).toBe(true);
+    expect(accepts(f.row(f.menu(...times(8, group(1)))))).toBe(true);
+    expect(accepts(f.row(f.menu(group(5), group(3))))).toBe(true);
+    expect(accepts(f.row(f.menu(group(5), group(4))))).toBe(false);
+    expect(accepts(f.row(f.menu(group(9))))).toBe(false);
+    expect(accepts(f.row(f.menu(group(1, ''))))).toBe(false);
+    expect(accepts(f.row(f.menu(group(1, 'x'.repeat(81)))))).toBe(false);
+    expect(accepts(f.row(f.menu(group(0))))).toBe(false);
+    expect(accepts(f.row({ type: 25, groups: [] }))).toBe(false);
+    expect(accepts(f.row(...times(3, f.button), ...times(2, f.menu())))).toBe(true);
+    expect(accepts(f.row(...times(3, f.button), ...times(3, f.menu())))).toBe(false);
+  });
+
+  it('counts nested components, menu items and accessories, but not items or groups', () => {
+    const count = (...components: unknown[]) =>
+      countComponents(payloadSchema.parse(f.payload(...components)).component);
+    expect(count(f.collapsible(f.item(), f.item(f.text(), f.text())))).toBe(5);
+    expect(count(f.row(f.menu({ components: [f.menuItem(), f.menuItem()] })))).toBe(5);
+    expect(count(f.section(f.menu()))).toBe(5);
+    expect(count(f.collapsible(f.item(f.section(f.menu()), f.row(f.button, f.menu()))))).toBe(10);
+    const full = f.collapsible(f.item(...Array.from({ length: 38 }, () => f.text())));
+    expect(count(full)).toBe(40);
+    expect(accepts(full, f.text())).toBe(false);
+  });
+
+  it('applies the gallery limit and unique IDs across nesting levels', () => {
+    const nested = f.collapsible(f.item(f.gallery(3)), f.item(f.gallery(3)));
+    const { component } = payloadSchema.parse(f.payload(f.gallery(4), nested, f.section()));
+    expect(countGalleryItems(component)).toBe(10);
+    expect(issues(f.collapsible(f.item(f.gallery(6)), f.item(f.gallery(5))))[0].message).toContain(
+      'across all galleries',
+    );
+    const id = (value: number) => f.menu({ components: [f.menuItem({ id: value })] });
+    expect(accepts({ ...f.text(), id: 7 }, f.collapsible(f.item(f.row(id(8)))))).toBe(true);
+    expect(accepts({ ...f.text(), id: 7 }, f.collapsible(f.item(f.row(id(7)))))).toBe(false);
+    expect(accepts({ ...f.text(), id: 7 }, f.section(id(7)))).toBe(false);
+  });
+
+  it('counts nested content toward the 3,000-byte limit', () => {
+    const make = (content: string) => f.payload(f.collapsible(f.item(f.text(content))));
+    const base = Buffer.byteLength(JSON.stringify(make('')));
+    expect(payloadSchema.safeParse(make('a'.repeat(3000 - base))).success).toBe(true);
+    const over = payloadSchema.safeParse(make('a'.repeat(3001 - base)));
+    expect(over.error?.issues[0].message).toContain('3001');
+  });
+
+  it('reports illegal nesting and fields at the exact location in both languages', () => {
+    const path = 'component.components.0.items.0.components.0';
+    const nested = f.collapsible(f.item(f.collapsible()));
+    expect(issues(nested)).toEqual([
+      {
+        path: `${path}.type`,
+        message: 'Type 24 is not allowed here. Allowed types: 10, 9, 1, 12, 14',
+      },
+    ]);
+    expect(issues(nested, 'zh-Hant')[0].message).toContain('此位置不支援 type 24');
+    const action = f.row(f.menu({ components: [f.menuItem({ style: 1, custom_id: 'x' })] }));
+    expect(issues(action)).toEqual([
+      {
+        path: 'component.components.0.components.0.groups.0.components.0.style',
+        message: 'Menu items in a Component Embed must use the link style (style: 3)',
+      },
+      {
+        path: 'component.components.0.components.0.groups.0.components.0',
+        message: 'Unsupported fields: custom_id',
+      },
+    ]);
+  });
+
+  it('clears nested component IDs on duplication without touching the original', () => {
+    const { component } = payloadSchema.parse({ component: f.showcase });
+    const before = structuredClone(component);
+    const [, original] = component.components;
+    const copy = duplicateNode(original);
+    expect(JSON.stringify(copy)).not.toContain('"id"');
+    expect(component).toEqual(before);
+    if (original.type !== 24) throw new Error('Expected a Collapsible');
+    expect(duplicateNode(original.items[0])).toEqual(copy.type === 24 ? copy.items[0] : undefined);
+  });
+
+  it('keeps unfinished nested content in drafts but blocks publishing it', () => {
+    const component = f.payload(
+      f.collapsible({ label: '', components: [] }),
+      f.row(f.menu({ label: '', components: [f.menuItem({ label: '', url: 'https://' })] })),
+    ).component;
+    const draft = { ...initialDesign, component };
+    expect(draftDesignSchema.parse(draft).component).toEqual(component);
+    expect(designSchema.safeParse(draft).success).toBe(false);
+    // Drafts are lenient about values, never about structure.
+    const illegal = f.payload(f.collapsible(f.item(f.collapsible()))).component;
+    expect(draftDesignSchema.safeParse({ ...draft, component: illegal }).success).toBe(false);
   });
 });

@@ -44,16 +44,16 @@ Discord 讀取分享網址的 HTML，從 `<head>` 取得卡片的 JSON。若你�
 
 ## 元件與容量限制
 
-依 [Component Embeds](https://docs.discord.com/developers/link-previews/component-embeds) 與 [Component Reference](https://docs.discord.com/developers/components/reference) 整理，核對日期為 2026-12-16。
+依 [Component Embeds](https://docs.discord.com/developers/link-previews/component-embeds) 與 [Component Reference](https://docs.discord.com/developers/components/reference) 整理，核對日期為 2026-12-29。
 
 | 項目 | 規則 |
 | --- | --- |
 | JSON 大小 | 內嵌與外部 JSON 各自上限皆為 **3,000 bytes**。內嵌時只計算 `<script>` 內的 JSON。 |
-| 元件總數 | 最多 **40 個**，含根容器、每個區塊、區塊內文字、附屬元件、按鈕列和每顆按鈕。 |
-| 相簿用量 | 所有 Media Gallery 合計最多 **10 個項目**。縮圖不占相簿名額。相簿本身占一個元件，裡面的媒體不另算元件。 |
+| 元件總數 | 最多 **40 個**，含根容器、每個區塊、區塊內文字、附屬元件、按鈕列、每顆按鈕、折疊項目內的元件、選單和每個選單項目。折疊項目與選單群組本身不計。 |
+| 相簿用量 | 所有 Media Gallery 合計最多 **10 個項目**，包含折疊項目內的相簿。縮圖不占相簿名額。相簿本身占一個元件，裡面的媒體不另算元件。 |
 | 元件 ID | 可省略數字 `id`。同張卡中非零 ID 須唯一，`0` 視同未指定。複製元件會清除副本的元件 ID，保留 `emoji.id`。 |
 
-例如兩個相簿各有 6 張和 4 張圖，再加一個含一段文字及縮圖的 Section，連同根容器共使用 6 個元件、10 個相簿項目。仍可加入文字或按鈕，但相簿名額已滿。
+例如兩個相簿各有 6 張和 4 張圖，再加一個含一段文字及縮圖的 Section，連同根容器共使用 6 個元件、10 個相簿項目。仍可加入文字或按鈕，但相簿名額已滿。又如一個折疊區塊含兩個項目，各放一段文字，再加一列包含一顆按鈕與兩個項目的選單，連同根容器共使用 9 個元件。
 
 ### 支援的元件
 
@@ -61,14 +61,80 @@ Discord 讀取分享網址的 HTML，從 `<head>` 取得卡片的 JSON。若你�
 | --- | --- |
 | `17` Container | 唯一的根元件。至少包含一個子元件，可設定 `accent_color` 和 `spoiler`，不允許巢狀容器。 |
 | `10` Text Display | 使用 [Discord Markdown](https://docs.discord.com/developers/reference#message-formatting)。單段最多 4,000 字元，整張卡仍須符合位元組上限。 |
-| `9` Section | 包含 1 至 3 個文字元件，另有一個 `accessory`，可放縮圖或連結按鈕。 |
-| `11` Thumbnail | 用於 Section 的縮圖，媒體網址放在 `media.url`。 |
+| `9` Section | 包含 1 至 3 個文字元件，另有一個 `accessory`，可放縮圖、連結按鈕或 Overflow Menu。 |
+| `11` Thumbnail | 用於 Section 的縮圖，媒體網址放在 `media.url`。`size` 可選 `0` 至 `4`，見[縮圖尺寸](#縮圖尺寸)。 |
 | `12` Media Gallery | 至少有一個 `items` 項目，可分別設定 `media.url`、`description` 和 `spoiler`。 |
 | `14` Separator | 使用 `divider` 控制分隔線，`spacing` 可選 `1` 或 `2`。 |
-| `1` Action Row | 包含 1 至 5 顆連結按鈕。 |
+| `1` Action Row | 包含連結按鈕與 Overflow Menu，合計 1 至 5 個。 |
 | `2` Button | 只接受 `type`、`id`、`style`、`url`、`label`、`emoji`、`disabled`。`style` 固定為 `5`，須有 `url`，並至少提供 `label` 或 `emoji` 其中一項。 |
+| `24` Collapsible | 只能放在根容器內。包含 1 至 10 個 `items`，見[折疊區塊](#折疊區塊)。 |
+| `25` Overflow Menu | 放在 Action Row 或 Section 的 `accessory`。包含 1 至 8 個 `groups`，所有群組合計最多 8 個項目，見[更多選單](#更多選單)。 |
+| `26` Menu Action Item | 只能放在 Overflow Menu 的群組內。`style` 固定為 `3`。 |
 
-連結按鈕的網址最長 512 字元，標籤最長 80 字元。`custom_id`、`sku_id`、選單和檔案元件不適用於網站預覽。
+連結按鈕的網址最長 512 字元，標籤最長 80 字元。`custom_id`、`sku_id`、選取選單、檔案元件，以及只能用於 modal 的 Color Picker 等元件不適用於網站預覽。Component Reference 描述的是一般訊息與 modal，範圍比網站預覽大，請以 Component Embeds 頁面的相容清單為準。
+
+#### 折疊區塊
+
+每個折疊項目有以下欄位。`label` 與 `description` 以純文字顯示，Discord 分別截斷為一行與兩行。讀者可同時展開多個項目，各自的狀態互不影響。
+
+| 欄位 | 必填 | 規則 |
+| --- | --- | --- |
+| `label` | 是 | 1 至 100 字元 |
+| `description` | 否 | 1 至 100 字元 |
+| `expanded` | 否 | 首次顯示時是否展開，預設為 `false` |
+| `components` | 是 | 至少一個元件，可用 `1`、`9`、`10`、`12`、`14` |
+
+```json
+{
+  "type": 24,
+  "items": [
+    {
+      "label": "新內容",
+      "description": "兩位新角色與一張地圖",
+      "expanded": true,
+      "components": [{ "type": 10, "content": "**Bort** 會把垃圾變成彈藥" }]
+    },
+    { "label": "修正項目", "components": [{ "type": 10, "content": "- 修正速度錯誤" }] }
+  ]
+}
+```
+
+#### 更多選單
+
+群組可用 `label`（1 至 80 字元）加上標題。選單項目只接受 `type`、`id`、`style`、`url`、`label`、`description`、`emoji`、`disabled`。`label`（1 至 80 字元）與 `url`（最長 512 字元）為必填，`description` 為 1 至 100 字元。樣式 `1` 與 `2` 會向 Bot 傳送互動，因此網站預覽只能使用連結樣式。
+
+```json
+{
+  "type": 25,
+  "groups": [
+    {
+      "label": "更多資源",
+      "components": [
+        {
+          "type": 26,
+          "style": 3,
+          "label": "安裝教學",
+          "description": "五分鐘完成設定",
+          "emoji": { "name": "📘" },
+          "url": "https://example.com/guide"
+        }
+      ]
+    }
+  ]
+}
+```
+
+#### 縮圖尺寸
+
+響應式尺寸在訊息寬度不足時會縮小一級。未提供 `size` 時使用 `0`，編輯器選擇此項會省略欄位以節省位元組。下表像素值量自 Discord 官方範例圖，供 Forma 預覽使用，並非規格保證。
+
+| `size` | 名稱 | 寬版 | 窄版 |
+| --- | --- | --- | --- |
+| `0` | Large Responsive | 85px | 60px |
+| `1` | Large | 85px | 85px |
+| `2` | Medium Responsive | 60px | 40px |
+| `3` | Medium | 60px | 60px |
+| `4` | Small | 40px | 40px |
 
 ### 位元組怎麼算
 
@@ -86,7 +152,7 @@ console.log(new TextEncoder().encode(raw).byteLength, JSON.parse(raw))
 
 請使用公開可讀的 HTTP 或 HTTPS 網址，長度最多 2,048 字元。圖片支援 PNG、GIF、JPG、JPEG、WebP、AVIF。相簿另支援 MP4、WebM、MOV，影片不會自動播放。Forma 只驗證網址，媒體的實際格式與可用性須由網站維護者確認。
 
-Forma 會替縮圖、相簿與 Open Graph 封面中的 Discord 附件加上 `https://dccdngen.avianjay.sbs/` 前綴。僅處理 HTTPS、主機名稱為 `cdn.discordapp.com`、使用預設連接埠且路徑以 `/attachments/` 開頭的網址。保留查詢參數，已加前綴的網址與按鈕目的地維持原樣。轉換前後都會檢查長度。此服務獨立於 Forma Worker，請確認 Discord 能存取轉換後的網址。
+Forma 會替縮圖、相簿（含折疊項目內的媒體）與 Open Graph 封面中的 Discord 附件加上 `https://dccdngen.avianjay.sbs/` 前綴。僅處理 HTTPS、主機名稱為 `cdn.discordapp.com`、使用預設連接埠且路徑以 `/attachments/` 開頭的網址。保留查詢參數，已加前綴的網址，以及按鈕和選單項目的目的地維持原樣。轉換前後都會檢查長度。此服務獨立於 Forma Worker，請確認 Discord 能存取轉換後的網址。
 
 ## 預覽排查
 

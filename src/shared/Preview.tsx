@@ -1,7 +1,17 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useId, useState, type CSSProperties, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { isHttpUrl, normalizeMediaUrl, type Button, type Child, type Container } from './design';
+import {
+  isHttpUrl,
+  normalizeMediaUrl,
+  type Button,
+  type Child,
+  type Collapsible,
+  type Container,
+  type MenuItem,
+  type OverflowMenu,
+  type Section,
+} from './design';
 import { useI18n } from './I18nContext';
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record<string, unknown> };
@@ -39,11 +49,28 @@ function remarkSpoilers(revealTitle: string) {
   };
 }
 
-function Spoiler({ hidden, children }: { hidden?: boolean; children: ReactNode }) {
+function Spoiler({
+  hidden,
+  compact = false,
+  children,
+}: {
+  hidden?: boolean;
+  compact?: boolean;
+  children: ReactNode;
+}) {
   const { t } = useI18n();
   return hidden ? (
-    <details className="spoiler">
-      <summary>{t('preview.reveal')}</summary>
+    <details className={compact ? 'spoiler compact' : 'spoiler'}>
+      {compact ? (
+        <summary aria-label={t('preview.reveal')} title={t('preview.reveal')}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </summary>
+      ) : (
+        <summary>{t('preview.reveal')}</summary>
+      )}
       {children}
     </details>
   ) : (
@@ -69,6 +96,20 @@ function Media({
       <div className="media-placeholder">
         {thumbnail ? t('preview.thumbnail') : t('preview.addMediaUrl')}
       </div>
+    );
+  // A thumbnail can be as small as 40px, too small for the message and link below.
+  if (failed && thumbnail)
+    return (
+      <a
+        className="media-placeholder"
+        href={normalized}
+        target="_blank"
+        rel="noreferrer"
+        title={t('preview.mediaFailed')}
+        aria-label={`${t('preview.mediaFailed')} ${t('preview.openOriginal')}`}
+      >
+        ↗
+      </a>
     );
   if (failed)
     return (
@@ -99,30 +140,148 @@ function Media({
   );
 }
 
+function Emoji({ emoji }: { emoji: Button['emoji'] }) {
+  if (!emoji?.id) return emoji?.name ? <span className="emoji">{emoji.name}</span> : null;
+  return (
+    <img
+      className="emoji"
+      alt={emoji.name || 'emoji'}
+      src={normalizeMediaUrl(
+        `https://cdn.discordapp.com/emojis/${emoji.id}.${emoji.animated ? 'gif' : 'png'}`,
+      )}
+    />
+  );
+}
+
+function linkProps({ url, disabled }: Button | MenuItem) {
+  const href = !disabled && isHttpUrl(url) ? url : undefined;
+  return {
+    href,
+    // An anchor without href has no role of its own to announce as unavailable.
+    role: href ? undefined : 'link',
+    'aria-disabled': href ? undefined : true,
+    target: '_blank',
+    rel: 'noreferrer',
+  };
+}
+
 function LinkButton({ button }: { button: Button }) {
   return (
-    <a
-      className={`discord-button ${button.disabled ? 'disabled' : ''}`}
-      href={!button.disabled && isHttpUrl(button.url) ? button.url : undefined}
-      aria-disabled={button.disabled}
-      target="_blank"
-      rel="noreferrer"
-    >
-      {button.emoji?.id ? (
-        <img
-          className="emoji"
-          alt={button.emoji.name || 'emoji'}
-          src={normalizeMediaUrl(
-            `https://cdn.discordapp.com/emojis/${button.emoji.id}.${button.emoji.animated ? 'gif' : 'png'}`,
-          )}
-        />
-      ) : (
-        button.emoji?.name
-      )}
+    <a className={`discord-button ${button.disabled ? 'disabled' : ''}`} {...linkProps(button)}>
+      <Emoji emoji={button.emoji} />
       {button.label}
       <span aria-hidden="true">↗</span>
     </a>
   );
+}
+
+// Native popovers and details keep menus and Collapsibles working on public pages, which
+// don't run React in the browser. They also provide keyboard, Escape and focus handling.
+function MenuButton({ menu }: { menu: OverflowMenu }) {
+  const { t } = useI18n();
+  const id = useId();
+  return (
+    <div className="discord-overflow" style={{ '--menu-anchor': `--menu-${id}` } as CSSProperties}>
+      <button
+        type="button"
+        className="discord-button"
+        popoverTarget={id}
+        aria-label={t('preview.openMenu')}
+        title={t('preview.openMenu')}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="5" cy="12" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="19" cy="12" r="2" />
+        </svg>
+      </button>
+      <div
+        className="discord-menu"
+        id={id}
+        popover="auto"
+        role="group"
+        aria-label={t('preview.menu')}
+      >
+        {menu.groups.map((group, i) => (
+          <div
+            className="menu-group"
+            key={i}
+            role={group.label ? 'group' : undefined}
+            aria-labelledby={group.label ? `${id}-${i}` : undefined}
+          >
+            {group.label && (
+              <div className="menu-group-label" id={`${id}-${i}`}>
+                {group.label}
+              </div>
+            )}
+            {group.components.map((item, n) => (
+              <a
+                className={`menu-item ${item.disabled ? 'disabled' : ''}`}
+                key={n}
+                {...linkProps(item)}
+              >
+                <Emoji emoji={item.emoji} />
+                <span className="menu-item-text">
+                  <span>{item.label}</span>
+                  {item.description && <small>{item.description}</small>}
+                </span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CollapsibleView({ component }: { component: Collapsible }) {
+  return (
+    <div className="discord-collapsible">
+      {component.items.map((item, i) => (
+        <details key={i} open={!!item.expanded}>
+          <summary>
+            <span className="collapsible-heading">
+              <span className="collapsible-label">{item.label}</span>
+              {item.description && (
+                <span className="collapsible-description">{item.description}</span>
+              )}
+            </span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m9 5 7 7-7 7" />
+            </svg>
+          </summary>
+          <div className="collapsible-content">
+            {item.components.map((child, n) => (
+              <ComponentView key={n} component={child} />
+            ))}
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function Accessory({ accessory }: { accessory: Section['accessory'] }) {
+  switch (accessory.type) {
+    case 2:
+      return <LinkButton button={accessory} />;
+    case 25:
+      return <MenuButton menu={accessory} />;
+    case 11:
+      return (
+        <div className={`discord-thumbnail size-${accessory.size ?? 0}`}>
+          <Spoiler hidden={accessory.spoiler} compact>
+            <Media
+              key={accessory.media.url}
+              thumbnail
+              url={accessory.media.url}
+              description={accessory.description}
+            />
+          </Spoiler>
+        </div>
+      );
+  }
 }
 
 function TextContent({ content }: { content: string }) {
@@ -157,9 +316,13 @@ function ComponentView({ component }: { component: Child }) {
     case 1:
       return (
         <div className="discord-actions">
-          {component.components.map((button, i) => (
-            <LinkButton key={i} button={button} />
-          ))}
+          {component.components.map((child, i) =>
+            child.type === 25 ? (
+              <MenuButton key={i} menu={child} />
+            ) : (
+              <LinkButton key={i} button={child} />
+            ),
+          )}
         </div>
       );
     case 9:
@@ -170,20 +333,7 @@ function ComponentView({ component }: { component: Child }) {
               <TextContent key={i} content={text.content} />
             ))}
           </div>
-          {component.accessory.type === 2 ? (
-            <LinkButton button={component.accessory} />
-          ) : (
-            <div className="discord-thumbnail">
-              <Spoiler hidden={component.accessory.spoiler}>
-                <Media
-                  key={component.accessory.media.url}
-                  thumbnail
-                  url={component.accessory.media.url}
-                  description={component.accessory.description}
-                />
-              </Spoiler>
-            </div>
-          )}
+          <Accessory accessory={component.accessory} />
         </div>
       );
     case 12:
@@ -198,6 +348,8 @@ function ComponentView({ component }: { component: Child }) {
           ))}
         </div>
       );
+    case 24:
+      return <CollapsibleView component={component} />;
   }
 }
 
