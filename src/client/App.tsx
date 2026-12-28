@@ -48,7 +48,7 @@ import { addLocaleParam, t as translate, type Locale } from '../shared/i18n';
 import { Preview } from '../shared/Preview';
 import { ComponentEditor, useOpenNodes } from './ComponentEditor';
 import { Check, Field } from './Fields';
-import { adoptKeys } from './tree';
+import { adoptKeys, nodeKey } from './tree';
 
 const DRAFT_KEY = 'forma:draft:v1';
 const serialize = (design: Design) => JSON.stringify({ component: design.component }, null, 2);
@@ -701,7 +701,7 @@ export function App({
                     <span>{t('preview.today')}</span>
                   </div>
                   <div className="sample-link">https://forma.link/s/your-idea</div>
-                  <Preview component={design.component} />
+                  <Preview component={design.component} keyOf={nodeKey} />
                 </div>
               </div>
               <div className="preview-note">

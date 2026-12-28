@@ -71,8 +71,9 @@ describe('editor tree', () => {
     expect(move(0, 2)).toEqual(['b', 'a', 'c']);
     expect(move(0, 3)).toEqual(['b', 'c', 'a']);
     expect(move(2, 0)).toEqual(['c', 'a', 'b']);
-    expect(move(1, 1)).toEqual(['a', 'b', 'c']);
-    expect(move(1, 2)).toEqual(['a', 'b', 'c']);
+    // Dropping a node beside itself changes nothing, and says so by returning the same root.
+    for (const index of [1, 2])
+      expect(moveNode(tree, ['components', 1], ['components'], index).root).toBe(tree);
   });
 
   it('refuses illegal moves and leaves the design untouched', () => {
@@ -101,6 +102,16 @@ describe('editor tree', () => {
     );
     expect(merged.root.components).toHaveLength(1);
     expect(merged.path).toEqual(['components', 0, 'components', 1]);
+    // Dropping before the second row's button ends on the original path after the cleanup.
+    const first = moveNode(
+      rows,
+      ['components', 0, 'components', 0],
+      ['components', 1, 'components'],
+      0,
+    );
+    expect(first.path).toEqual(['components', 0, 'components', 0]);
+    expect(first.root).not.toBe(rows);
+    expect(first.root.components).toEqual([f.row(f.button, { ...f.button, label: 'second' })]);
     const menus = root(
       f.row(f.menu({ components: [f.menuItem()] }, { label: 'Keep', components: [f.menuItem()] })),
     );

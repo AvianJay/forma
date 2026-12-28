@@ -203,7 +203,7 @@ export function ComponentEditor({
     move(from, list, index) {
       const node = getAt(root, from);
       const result = moveNode(root, from, list, index);
-      if (result.root === root || samePath(result.path, from)) return;
+      if (result.root === root) return;
       const position = indexOf(result.path);
       const last = getAt<unknown[]>(result.root, listOf(result.path)).length - 1;
       // React keeps focus on a moved arrow button, unless it just became disabled or remounted.

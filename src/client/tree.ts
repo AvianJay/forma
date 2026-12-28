@@ -190,7 +190,9 @@ export function canMove(root: Container, from: Path, list: Path): boolean {
   return (kind !== 26 && kind !== 'group') || samePath(menuPath(from), menuPath(list));
 }
 
-// `index` counts positions before the move, as shown by the drop indicator.
+// `index` counts positions before the move, as shown by the drop indicator. Returns the same
+// root when nothing moved. Paths can't tell: removing an emptied row may shift the moved node
+// back onto the path it came from.
 export function moveNode(
   root: Container,
   from: Path,
@@ -201,6 +203,7 @@ export function moveNode(
   const node = getAt(root, from);
   let next = removeAt(root, from);
   let path = shift([...list, index], from);
+  if (samePath(listOf(from), list) && samePath(path, from)) return { root, path };
   next = insertAt(next, listOf(path), indexOf(path), node);
 
   const source = listOf(from);

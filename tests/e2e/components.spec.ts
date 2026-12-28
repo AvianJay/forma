@@ -93,6 +93,11 @@ test('preview items expand independently and ignore Markdown in titles', async (
   await page.getByLabel('折疊標題').fill('Second title');
   await expect(card(page).getByText('Second body')).toBeVisible();
   await expect(card(page).getByText('First body')).toBeHidden();
+  // What the reader toggled follows the item, not its position.
+  await button(page, '上移折疊項目 1.2').click();
+  await expect(card(page).locator('.collapsible-label').first()).toHaveText('Second title');
+  await expect(card(page).getByText('Second body')).toBeVisible();
+  await expect(card(page).getByText('First body')).toBeHidden();
 });
 
 test('drags across levels, opens closed targets and refuses illegal nesting', async ({ page }) => {
@@ -149,6 +154,30 @@ test('drags across levels, opens closed targets and refuses illegal nesting', as
   expect(JSON.stringify(components[1])).not.toContain('Target');
   expect(components[2].items[0].components).toEqual([f.text('Beta')]);
   await expect(button(page, '生成短連結')).toBeEnabled();
+});
+
+test('merges a row by dropping its only button before the first one of the next row', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1800 });
+  await page.goto('/');
+  await load(page, f.row({ ...f.button, label: 'Only' }), f.row({ ...f.button, label: 'First' }));
+  const toolbar = (text: string) =>
+    page.locator('.nested-block', { hasText: text }).locator('.component-toolbar');
+  await toolbar('Only').locator('.drag-handle').hover();
+  await page.mouse.down();
+  const next = (await button(page, /^按鈕列 02/).boundingBox())!;
+  await page.mouse.move(next.x + 60, next.y + 12, { steps: 4 });
+  await page.mouse.move(next.x + 64, next.y + 14, { steps: 4 });
+  await expect(toolbar('First')).toBeVisible();
+  const first = (await toolbar('First').boundingBox())!;
+  await page.mouse.move(first.x + 60, first.y + 10, { steps: 4 });
+  await page.mouse.move(first.x + 64, first.y + 4, { steps: 4 });
+  await expect(page.locator('.nested-block', { hasText: 'First' })).toHaveClass(/drop-above/);
+  await page.mouse.up();
+  const rows = await readComponents(page);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].components.map((b: { label: string }) => b.label)).toEqual(['Only', 'First']);
 });
 
 test('edits an Overflow Menu in a row and opens it in the preview', async ({ page }) => {

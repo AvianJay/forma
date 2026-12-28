@@ -235,11 +235,16 @@ function MenuButton({ menu }: { menu: OverflowMenu }) {
   );
 }
 
-function CollapsibleView({ component }: { component: Collapsible }) {
+// The browser owns each item's open state. The editor supplies stable keys so that state
+// follows its item when others are moved or removed; static pages can use the index.
+type KeyOf = (node: object, index: number) => string | number;
+const byIndex: KeyOf = (_, index) => index;
+
+function CollapsibleView({ component, keyOf }: { component: Collapsible; keyOf: KeyOf }) {
   return (
     <div className="discord-collapsible">
       {component.items.map((item, i) => (
-        <details key={i} open={!!item.expanded}>
+        <details key={keyOf(item, i)} open={!!item.expanded}>
           <summary>
             <span className="collapsible-heading">
               <span className="collapsible-label">{item.label}</span>
@@ -253,7 +258,7 @@ function CollapsibleView({ component }: { component: Collapsible }) {
           </summary>
           <div className="collapsible-content">
             {item.components.map((child, n) => (
-              <ComponentView key={n} component={child} />
+              <ComponentView key={keyOf(child, n)} component={child} keyOf={keyOf} />
             ))}
           </div>
         </details>
@@ -303,7 +308,7 @@ function TextContent({ content }: { content: string }) {
   );
 }
 
-function ComponentView({ component }: { component: Child }) {
+function ComponentView({ component, keyOf }: { component: Child; keyOf: KeyOf }) {
   switch (component.type) {
     case 10:
       return <TextContent content={component.content} />;
@@ -349,11 +354,11 @@ function ComponentView({ component }: { component: Child }) {
         </div>
       );
     case 24:
-      return <CollapsibleView component={component} />;
+      return <CollapsibleView component={component} keyOf={keyOf} />;
   }
 }
 
-export function Preview({ component }: { component: Container }) {
+export function Preview({ component, keyOf = byIndex }: { component: Container; keyOf?: KeyOf }) {
   return (
     <div
       className="discord-card"
@@ -368,7 +373,7 @@ export function Preview({ component }: { component: Container }) {
     >
       <Spoiler hidden={component.spoiler}>
         {component.components.map((child, i) => (
-          <ComponentView key={i} component={child} />
+          <ComponentView key={keyOf(child, i)} component={child} keyOf={keyOf} />
         ))}
       </Spoiler>
     </div>
