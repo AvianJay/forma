@@ -46,6 +46,8 @@
 | `image` | 否 | 封面圖片的 HTTP 或 HTTPS 網址，或空字串 |
 | `component` | 是 | 單一根 Container，詳見[元件與容量限制](component-embeds.md#元件與容量限制) |
 
+折疊區塊、更多選單與縮圖尺寸直接寫在 `component` 內，`schemaVersion` 維持 `1`。端點、資料庫格式與先前建立的卡片均未改變。
+
 完整請求本文最多 **64 KiB**。其中 `{ "component": … }` 在媒體網址正規化、緊湊序列化與 HTML 安全跳脫後，最多 **3,000 bytes**。這兩項限制分開計算。從編輯器匯出的 JSON 只含 `component`，呼叫 API 時須補上其他必填欄位。
 
 ## 私人管理連結
@@ -100,7 +102,7 @@ try {
 
 以 `?lang=en` 或 `?lang=zh-Hant` 選擇錯誤訊息語言。有效的明確選擇也會寫入 `forma_locale` Cookie。未指定時依序參考 Cookie、`Accept-Language`。`Content-Language` 表示實際語言，設計內容與欄位名稱不隨語言切換。
 
-錯誤回應包含 `error`。設計驗證失敗時，`issues` 列出欄位路徑與原因。用戶端可依 HTTP 狀態與設定錯誤的 `code` 分流，避免比對翻譯後的訊息。
+錯誤回應包含 `error`。設計驗證失敗時，`issues` 列出欄位路徑與原因。`path` 以 JSON 路徑指出位置，巢狀元件也會指到實際欄位，例如 `component.components.0.items.0.components.0.type`。用戶端可依 HTTP 狀態與設定錯誤的 `code` 分流，避免比對翻譯後的訊息。
 
 ```json
 {

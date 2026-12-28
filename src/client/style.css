@@ -477,6 +477,10 @@ fieldset {
   border-style: dashed;
   border-color: #555865;
 }
+.component-block.drop-into {
+  border-color: var(--lime);
+  box-shadow: inset 0 0 0 1px var(--lime);
+}
 .component-block.drop-above {
   border-top-color: var(--lime);
   box-shadow: 0 -2px 0 0 var(--lime);
@@ -532,13 +536,66 @@ fieldset {
   color: #afb2bd;
   display: flex;
 }
-.selected .component-icon {
+.selected > .component-toolbar .component-icon {
   color: var(--lime);
+}
+.component-name {
+  flex-shrink: 0;
 }
 .component-index {
   font-size: 10px;
-  color: #606570;
+  color: #848995;
   margin-left: 4px;
+}
+.component-issue {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: #ffa59e;
+}
+.component-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: #8a8f99;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+span.component-select {
+  outline-offset: -2px;
+}
+.component-list .component-list {
+  gap: 7px;
+}
+.nested-block {
+  border-color: #373a42;
+  background: #202227;
+}
+.nested-block .component-toolbar {
+  min-height: 42px;
+}
+.nested-block .component-fields {
+  padding: 13px;
+  background: #17191c;
+}
+.move-to {
+  margin-top: 14px;
+  padding-top: 13px;
+  border-top: 1px solid #2f3238;
+}
+.empty-list {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed #4a4e58;
+  border-radius: 7px;
+  color: #a7abb4;
+  font-size: 11px;
+  line-height: 1.7;
+  text-align: center;
+}
+.add-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 7px;
 }
 .component-actions {
   display: flex;
@@ -665,8 +722,15 @@ fieldset {
 }
 .component-palette {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
   gap: 5px;
+}
+.component-fields .add-components {
+  margin-top: 0;
+  padding: 11px 9px;
+}
+.component-fields .component-palette button {
+  padding-block: 7px;
 }
 .component-palette button {
   display: flex;
@@ -726,6 +790,31 @@ fieldset {
 }
 .preview-bar > span:first-child svg {
   color: #9fa4af;
+}
+.preview-width {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  margin-right: 12px;
+  padding: 2px;
+  border: 1px solid #30343c;
+  border-radius: 7px;
+}
+.preview-width button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  color: #939da9;
+  font-size: 10px;
+}
+.preview-width button[aria-pressed='true'] {
+  background: #303927;
+  color: #c4e5a2;
+}
+.preview-surface.narrow .message-content {
+  max-width: 330px;
 }
 .live-pill {
   border-radius: 20px;
@@ -1410,6 +1499,29 @@ fieldset {
   }
   .preview-bar {
     padding-left: 5px;
+  }
+  .preview-width {
+    display: none;
+  }
+  .component-block .component-block .component-fields {
+    padding: 10px 8px;
+  }
+  .component-block .component-block .component-toolbar {
+    padding: 0 4px 0 2px;
+    gap: 0;
+  }
+  .nested-block .nested-block .component-icon {
+    display: none;
+  }
+  /* Deep rows are narrow: let the author's own title identify them, and keep the type for
+     screen readers. */
+  .nested-block .nested-block .component-name:has(~ .component-summary) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .preview-surface {
     min-height: 280px;

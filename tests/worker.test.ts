@@ -2,9 +2,17 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import worker, { createLink, hashToken, type Env } from '../src/worker/index';
-import { designSchema, initialDesign, MAX_BODY_BYTES, payloadSchema } from '../src/shared/design';
+import {
+  designSchema,
+  initialDesign,
+  MAX_BODY_BYTES,
+  payloadSchema,
+  type Design,
+} from '../src/shared/design';
 import { withLinksTable } from '../src/worker/database';
 import { homepageDesign } from '../src/shared/homepage';
+import { renderComponentEmbed } from '../src/shared/embed';
+import * as f from './fixtures';
 
 let mf: Miniflare;
 let env: Env;
@@ -335,6 +343,118 @@ describe('Worker with real local D1', () => {
     expect(bad.status).toBe(400);
     expect(await bad.text()).toContain('所有相簿');
     expect(await (await worker.fetch(request(api), env)).json()).toMatchObject({ design });
+  });
+
+  it('publishes, renders, updates and deletes nested components without a schema change', async () => {
+    const design = { ...initialDesign, component: f.showcase };
+    const created = await worker.fetch(request('/api/links', 'POST', design), env);
+    expect(created.status).toBe(201);
+    const { id, manageUrl } = (await created.json()) as { id: string; manageUrl: string };
+    const token = new URLSearchParams(new URL(manageUrl).hash.slice(1)).get('token')!;
+    const api = '/api/links/' + id;
+
+    const stored = (await (await worker.fetch(request(api), env)).json()) as { design: Design };
+    expect(stored.design).toEqual(designSchema.parse(design));
+    const json = JSON.stringify(stored.design.component);
+    const prefix = 'https://dccdngen.avianjay.sbs/';
+    expect(json).toContain(prefix + f.nestedUrls.thumbnail);
+    expect(json).toContain(prefix + f.nestedUrls.gallery);
+    // The menu item links to the same attachment and must keep its original URL.
+    expect(json).toContain(`"url":"${f.nestedUrls.gallery}"`);
+
+    const page = await (await worker.fetch(request(`/s/${id}?lang=en`), env)).text();
+    expect(page).toContain(renderComponentEmbed(stored.design.component));
+    expect(page.match(/<details open="">/g)).toHaveLength(1);
+    expect(page).toContain('Hidden fix list');
+    expect(page).toContain('Two heroes and a map');
+    expect(page).toContain('discord-thumbnail size-4');
+    expect(page).toContain('discord-thumbnail size-2');
+    const menuIds = [...page.matchAll(/<button[^>]* popovertarget="([^"]+)"/gi)].map((m) => m[1]);
+    expect(menuIds).toHaveLength(2);
+    for (const menuId of menuIds)
+      expect(page).toMatch(new RegExp(`<div [^>]*id="${menuId}"[^>]* popover="auto"`));
+    expect(page).toContain('aria-label="Open overflow menu"');
+    expect(page).toMatch(/<a class="menu-item disabled"(?![^>]*href)[^>]*aria-disabled="true"/);
+
+    const illegal = {
+      ...design,
+      component: f.payload(f.collapsible(f.item(f.collapsible()))).component,
+    };
+    const rejected = await worker.fetch(request(api + '?lang=en', 'PUT', illegal, token), env);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({
+      issues: [{ path: 'component.components.0.items.0.components.0.type' }],
+    });
+    expect(await (await worker.fetch(request(api), env)).json()).toMatchObject(stored);
+
+    const next = { ...design, component: f.payload(f.row(f.menu())).component };
+    expect((await worker.fetch(request(api, 'PUT', next, token), env)).status).toBe(200);
+    expect(await (await worker.fetch(request(`/s/${id}`), env)).text()).toContain('popover="auto"');
+    expect((await worker.fetch(request(api, 'DELETE', undefined, token), env)).status).toBe(204);
+  });
+
+  it.each([
+    [
+      'an interactive menu item',
+      f.row(f.menu({ components: [f.menuItem({ style: 1 })] })),
+      'style',
+    ],
+    ['a custom_id', f.row(f.menu({ components: [f.menuItem({ custom_id: 'x' })] })), 'custom_id'],
+    ['a File', { type: 13, file: { url: 'https://example.com/a.txt' } }, 'Type 13'],
+    ['a Color Picker', f.collapsible(f.item({ type: 28, custom_id: 'x' })), 'Type 28'],
+    ['41 nested components', f.collapsible(f.item(...Array(39).fill(f.text()))), '40'],
+    [
+      '11 media across nested galleries',
+      f.collapsible(f.item(f.gallery(6)), f.item(f.gallery(5))),
+      '10',
+    ],
+    ['3,001 nested bytes', f.collapsible(f.item(f.text('a'.repeat(3000)))), '3000 bytes'],
+  ])('rejects %s on the API', async (_, component, message) => {
+    const design = { ...initialDesign, ...f.payload(component) };
+    const response = await worker.fetch(request('/api/links?lang=en', 'POST', design), env);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain(message);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS total FROM links').first('total')).toBe(0);
+  });
+
+  it('escapes plain-text labels in collapsibles and menus', async () => {
+    const attack = '<img src=x onerror=alert(1)>**bold**';
+    const component = f.payload(
+      f.collapsible({ label: attack, description: attack, components: [f.text()] }),
+      f.row(
+        f.menu({
+          label: attack,
+          components: [f.menuItem({ label: attack, description: attack })],
+        }),
+      ),
+    ).component;
+    const response = await worker.fetch(
+      request('/api/links', 'POST', { ...initialDesign, component }),
+      env,
+    );
+    const { id } = (await response.json()) as { id: string };
+    const page = await (await worker.fetch(request('/s/' + id), env)).text();
+    expect(page).not.toContain('<img src=x');
+    expect(page).not.toContain('<strong>bold');
+    expect(page.split('&lt;img src=x onerror=alert(1)&gt;**bold**')).toHaveLength(6);
+  });
+
+  it('serves links stored before these components byte for byte', async () => {
+    const legacy = {
+      schemaVersion: 1,
+      title: 'Before December 2026',
+      description: '',
+      component: f.payload(f.text('Old'), f.section(), f.gallery(2), { type: 14 }, f.row())
+        .component,
+    };
+    const link = await createLink(env.DB, legacy as Design);
+    const read = await worker.fetch(request('/api/links/' + link.id), env);
+    expect(await read.json()).toMatchObject({ design: legacy });
+    expect(designSchema.parse(legacy)).toEqual(legacy);
+    const page = await (await worker.fetch(request('/s/' + link.id), env)).text();
+    expect(page).toContain(`json">${JSON.stringify({ component: legacy.component })}</script>`);
+    // A thumbnail without a size is Large Responsive.
+    expect(page).toContain('discord-thumbnail size-0');
   });
 
   it('normalizes Discord CDN URLs on direct API writes', async () => {
